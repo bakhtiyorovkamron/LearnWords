@@ -33,7 +33,7 @@ var FeatureCatalog = []FeatureSpec{
 	{Name: FeatureWordSearch},
 	{Name: FeatureStoryAutotranslate},
 	{Name: FeatureThemePicker},
-	{Name: FeatureFolderGames, DisabledByDefault: true},
+	{Name: FeatureFolderGames},
 }
 
 // FeatureByName looks a feature up in the catalog.

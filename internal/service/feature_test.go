@@ -122,8 +122,8 @@ func TestFeatures_DefaultsWithoutOverrides(t *testing.T) {
 		t.Errorf("photo_import: %+v", p)
 	}
 	for _, st := range states[1:] {
-		// daily_story and folder_games are unfinished: off until the admin turns them on (DisabledByDefault)
-		wantOn := st.Feature != domain.FeatureDailyStory && st.Feature != domain.FeatureFolderGames
+		// daily_story is unfinished: off until the admin turns it on (DisabledByDefault)
+		wantOn := st.Feature != domain.FeatureDailyStory
 		if st.Enabled != wantOn || st.DailyLimit != nil || st.Remaining != nil {
 			t.Errorf("%s must be unlimited and enabled=%v: %+v", st.Feature, wantOn, st)
 		}
@@ -145,6 +145,17 @@ func TestFeatures_OverrideDisablesAndChangesLimit(t *testing.T) {
 	}
 	if err := s.Require(ctx, u, domain.FeatureWordSearch); err != nil {
 		t.Errorf("other features stay on: %v", err)
+	}
+
+	// folder_games is on for everyone; a user the admin switched off stays off.
+	if err := s.Require(ctx, u, domain.FeatureFolderGames); err != nil {
+		t.Errorf("folder_games is on by default: %v", err)
+	}
+	if err := s.Set(ctx, u, domain.FeatureFolderGames, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Require(ctx, u, domain.FeatureFolderGames); !errors.Is(err, domain.ErrFeatureDisabled) {
+		t.Errorf("folder_games switched off for the user: %v", err)
 	}
 
 	if err := s.Set(ctx, u, domain.FeaturePhotoImport, true, ip(7)); err != nil {

@@ -31,7 +31,7 @@ const row = (n: number) => ({
   box_level: 1, is_learned: false, next_review_at: new Date().toISOString(), reviewed_today: false,
 })
 
-/** /me with folder_games on or off (and a learning language). */
+/** /me with folder_games on (everyone, the default) or off (switched off for this user by the admin), and a learning language. */
 const me = (games: boolean, lang: 'de' | 'en' = 'de'): Me => ({
   id: 'u', email: 'a@b.co', role: 'user', learning_language: lang,
   features: { folder_games: { enabled: games, daily_limit: null, remaining: null, credits: 0 } },
@@ -65,7 +65,7 @@ beforeEach(async () => {
   vi.mocked(collectionApi.list).mockResolvedValue({ items: [row(1), row(2)], total: 8 } as never)
   vi.mocked(collectionApi.ids).mockResolvedValue({ ids: ['c1', 'c2'], total: 2 } as never)
   vi.mocked(wordsApi.move).mockResolvedValue({ moved: 2, previous: [] } as never)
-  vi.mocked(meApi.get).mockResolvedValue(me(false))
+  vi.mocked(meApi.get).mockResolvedValue(me(true))
   vi.mocked(gamesApi.records).mockResolvedValue([])
 })
 afterEach(() => { cleanup(); resetDeleteWords(); vi.clearAllMocks() })
@@ -397,7 +397,8 @@ describe('FolderPage: the folder sheet and the list controls', () => {
 describe('FolderPage: games (folder_games)', () => {
   const block = () => screen.queryByRole('heading', { level: 2, name: 'Games' })
 
-  it('no games block while the flag is off', async () => {
+  it('a user the admin switched the games off for: no games block', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(me(false))
     renderFolder('/words/f1')
     await screen.findByText('8 words')
     await waitFor(() => expect(meApi.get).toHaveBeenCalled())
@@ -407,15 +408,14 @@ describe('FolderPage: games (folder_games)', () => {
     expect(gamesApi.records).not.toHaveBeenCalled()
   })
 
-  it('no games block while /me has not loaded yet: a feature off by default never flashes', async () => {
+  it('no games block while /me has not loaded yet: it never flashes for a user it is switched off for', async () => {
     vi.mocked(meApi.get).mockReturnValue(new Promise(() => {}))
     renderFolder('/words/f1')
     await screen.findByText('8 words')
     expect(block()).toBeNull()
   })
 
-  it('on: the block after the summary and before "Words"; der · die · das, then Build the word; no pairs; records in the corner', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true))
+  it('on for everyone: the block after the summary and before "Words"; der · die · das, then Build the word; no pairs; records in the corner', async () => {
     vi.mocked(gamesApi.records).mockResolvedValue([{ game: 'assemble', best: 7, best_of: 10, plays: 3 }])
     renderFolder('/words/f1')
     const title = await screen.findByRole('heading', { level: 2, name: 'Games' })
@@ -439,7 +439,6 @@ describe('FolderPage: games (folder_games)', () => {
   })
 
   it('a tile opens its sheet: the rule, the words it is played with, the record; Play → /games/assemble?folder=f1', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true))
     vi.mocked(gamesApi.records).mockResolvedValue([{ game: 'assemble', best: 6, best_of: 10, plays: 1 }])
     renderFolder('/words/f1')
     await screen.findByTestId('game-record-assemble')
@@ -453,7 +452,6 @@ describe('FolderPage: games (folder_games)', () => {
   })
 
   it('the der · die · das sheet: the falling rule, it plays the nouns, the record in points; "all words" opens it with folder=all', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true))
     vi.mocked(gamesApi.records).mockResolvedValue([{ game: 'articles', best: 340, best_of: null, plays: 2 }])
     renderFolder('/words/all')
     expect((await screen.findByTestId('game-record-articles')).textContent).toBe('340')
@@ -467,7 +465,6 @@ describe('FolderPage: games (folder_games)', () => {
   })
 
   it('fewer than 4 words in the folder: Play is disabled and says so', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true))
     vi.mocked(foldersApi.list).mockResolvedValue(folderList({ total: 3 }) as never)
     renderFolder('/words/f1')
     fireEvent.click(await screen.findByTestId('game-tile-assemble'))

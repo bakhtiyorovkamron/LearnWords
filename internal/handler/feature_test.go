@@ -238,8 +238,8 @@ func TestMe_ContainsFeatures(t *testing.T) {
 	if f["theme_picker"].(map[string]any)["enabled"] != true {
 		t.Errorf("theme_picker is on by default: %v", f["theme_picker"])
 	}
-	if f["folder_games"].(map[string]any)["enabled"] != false {
-		t.Errorf("folder_games is off by default: %v", f["folder_games"])
+	if f["folder_games"].(map[string]any)["enabled"] != true {
+		t.Errorf("folder_games is on by default: %v", f["folder_games"])
 	}
 	p := f["photo_import"].(map[string]any)
 	if p["enabled"] != true || p["daily_limit"] != float64(defaultPhotoLimit) || p["remaining"] != float64(defaultPhotoLimit) || p["credits"] != float64(12) {

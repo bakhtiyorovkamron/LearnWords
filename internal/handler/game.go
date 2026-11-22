@@ -17,7 +17,7 @@ type GamePlayer interface {
 	SaveResult(ctx context.Context, userID uuid.UUID, folder *domain.FolderFilter, game string, score int, of *int) (service.GameResult, error)
 }
 
-// GameHandler serves the folder games (behind FeatureFolderGames, off by default).
+// GameHandler serves the folder games (behind FeatureFolderGames: on for everyone, an admin can switch a user off).
 type GameHandler struct {
 	svc      GamePlayer
 	features FeatureGate
