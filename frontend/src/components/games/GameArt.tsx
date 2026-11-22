@@ -1,11 +1,11 @@
-/** Pairs: two cards joined by a line. */
-export function PairsIcon({ size }: { size: number }) {
+/** Build the word: three letter tiles in a row. */
+export function AssembleIcon({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect width="8" height="11" x="2.5" y="6.5" rx="2" />
-      <rect width="8" height="11" x="13.5" y="6.5" rx="2" />
-      <path d="M10.5 12h3" />
+      <rect x="2.5" y="8" width="5.5" height="8" rx="1.5" />
+      <rect x="9.25" y="8" width="5.5" height="8" rx="1.5" />
+      <rect x="16" y="8" width="5.5" height="8" rx="1.5" />
     </svg>
   )
 }

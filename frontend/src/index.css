@@ -250,8 +250,14 @@
   40%, 80% { transform: translateX(6px); }
 }
 .game-shake { animation: game-shake 0.32s ease-in-out; }
+/* der · die · das: the "✓ das Bett +10" of a right answer floats up from the word and fades. */
+@keyframes game-float {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-44px); }
+}
+.game-float { animation: game-float 0.8s ease-out both; }
 @media (prefers-reduced-motion: reduce) {
-  .game-shake { animation: none; }
+  .game-shake, .game-float { animation: none; }
 }
 
 /* ---------- German hero (components/Hero.tsx) ----------

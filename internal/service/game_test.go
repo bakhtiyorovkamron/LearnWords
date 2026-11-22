@@ -63,32 +63,37 @@ func TestGameService_SaveResult_FirstBetterWorseTie(t *testing.T) {
 		return res
 	}
 
-	// pairs: lower is better
-	if r := save(domain.GamePairs, 40_000, nil); !r.NewRecord || r.Previous != nil || r.Record.Best != 40_000 || r.Record.Plays != 1 {
-		t.Errorf("pairs first: %+v", r)
-	}
-	if r := save(domain.GamePairs, 35_000, nil); !r.NewRecord || r.Previous == nil || *r.Previous != 40_000 || r.Record.Best != 35_000 {
-		t.Errorf("pairs better: %+v", r)
-	}
-	if r := save(domain.GamePairs, 50_000, nil); r.NewRecord || r.Previous != nil || r.Record.Best != 35_000 || r.Record.Plays != 3 {
-		t.Errorf("pairs worse: %+v", r)
-	}
-	if r := save(domain.GamePairs, 35_000, nil); r.NewRecord || r.Record.Best != 35_000 || r.Record.Plays != 4 {
-		t.Errorf("pairs tie: %+v", r)
-	}
-
-	// articles: higher is better, best_of goes with the best
-	if r := save(domain.GameArticles, 12, of(20)); !r.NewRecord || r.Record.Best != 12 || *r.Record.BestOf != 20 {
+	// articles: points, higher is better, no best_of
+	if r := save(domain.GameArticles, 340, nil); !r.NewRecord || r.Previous != nil || r.Record.Best != 340 || r.Record.BestOf != nil || r.Record.Plays != 1 {
 		t.Errorf("articles first: %+v", r)
 	}
-	if r := save(domain.GameArticles, 17, of(19)); !r.NewRecord || *r.Previous != 12 || r.Record.Best != 17 || *r.Record.BestOf != 19 {
+	if r := save(domain.GameArticles, 520, nil); !r.NewRecord || r.Previous == nil || *r.Previous != 340 || r.Record.Best != 520 {
 		t.Errorf("articles better: %+v", r)
 	}
-	if r := save(domain.GameArticles, 9, of(20)); r.NewRecord || r.Record.Best != 17 || *r.Record.BestOf != 19 {
+	if r := save(domain.GameArticles, 120, nil); r.NewRecord || r.Previous != nil || r.Record.Best != 520 || r.Record.Plays != 3 {
 		t.Errorf("articles worse: %+v", r)
 	}
-	if r := save(domain.GameArticles, 17, of(20)); r.NewRecord || r.Record.Best != 17 || *r.Record.BestOf != 19 || r.Record.Plays != 4 {
+	if r := save(domain.GameArticles, 520, nil); r.NewRecord || r.Record.Best != 520 || r.Record.Plays != 4 {
 		t.Errorf("articles tie: %+v", r)
+	}
+
+	// assemble: higher is better, best_of goes with the best
+	if r := save(domain.GameAssemble, 6, of(10)); !r.NewRecord || r.Record.Best != 6 || *r.Record.BestOf != 10 {
+		t.Errorf("assemble first: %+v", r)
+	}
+	if r := save(domain.GameAssemble, 7, of(8)); !r.NewRecord || *r.Previous != 6 || r.Record.Best != 7 || *r.Record.BestOf != 8 {
+		t.Errorf("assemble better: %+v", r)
+	}
+	if r := save(domain.GameAssemble, 4, of(10)); r.NewRecord || r.Record.Best != 7 || *r.Record.BestOf != 8 {
+		t.Errorf("assemble worse: %+v", r)
+	}
+	if r := save(domain.GameAssemble, 7, of(10)); r.NewRecord || r.Record.Best != 7 || *r.Record.BestOf != 8 || r.Record.Plays != 4 {
+		t.Errorf("assemble tie: %+v", r)
+	}
+
+	// a game that is not in the catalog (any more)
+	if _, err := s.SaveResult(ctx, u, nil, "pairs", 40_000, nil); !errors.Is(err, domain.ErrValidation) {
+		t.Errorf("pairs: want ErrValidation, got %v", err)
 	}
 }
 
@@ -108,7 +113,7 @@ func TestGameService_FolderKeys(t *testing.T) {
 		{&domain.FolderFilter{None: true}, "none"},
 		{&domain.FolderFilter{ID: mine}, mine.String()},
 	} {
-		if _, err := s.SaveResult(ctx, u, c.folder, domain.GamePairs, 30_000, nil); err != nil || repo.lastKey != c.key {
+		if _, err := s.SaveResult(ctx, u, c.folder, domain.GameArticles, 300, nil); err != nil || repo.lastKey != c.key {
 			t.Errorf("%+v: key %q, err %v", c.folder, repo.lastKey, err)
 		}
 		if recs, err := s.Records(ctx, u, c.folder); err != nil || len(recs) != 1 {
@@ -117,7 +122,7 @@ func TestGameService_FolderKeys(t *testing.T) {
 	}
 
 	saves := repo.saves
-	if _, err := s.SaveResult(ctx, u, &domain.FolderFilter{ID: foreign}, domain.GamePairs, 30_000, nil); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.SaveResult(ctx, u, &domain.FolderFilter{ID: foreign}, domain.GameArticles, 300, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("foreign folder: %v", err)
 	}
 	if _, err := s.Records(ctx, u, &domain.FolderFilter{ID: uuid.New()}); !errors.Is(err, domain.ErrNotFound) {

@@ -27,7 +27,7 @@ type fakeGames struct {
 func (f *fakeGames) Records(_ context.Context, _ uuid.UUID, folder *domain.FolderFilter) ([]domain.GameRecord, error) {
 	f.calls++
 	f.folder = folder
-	return []domain.GameRecord{{Game: domain.GamePairs, Best: 41_000, Plays: 2}}, f.err
+	return []domain.GameRecord{{Game: domain.GameArticles, Best: 410, Plays: 2}}, f.err
 }
 
 func (f *fakeGames) SaveResult(_ context.Context, _ uuid.UUID, folder *domain.FolderFilter, game string, score int, of *int) (service.GameResult, error) {
@@ -70,7 +70,7 @@ func TestGameHandler_FlagOff_403_ServiceNotCalled(t *testing.T) {
 	r := gameRouter(f, false)
 	for _, c := range [][3]string{
 		{http.MethodGet, "/games/records?folder_id=all", ""},
-		{http.MethodPost, "/games/result", `{"game":"pairs","folder_id":"all","score":30000}`},
+		{http.MethodPost, "/games/result", `{"game":"articles","folder_id":"all","score":300}`},
 		{http.MethodPost, "/games/result", `{`}, // the flag comes before the body
 	} {
 		w := gameRequest(r, c[0], c[1], c[2])
@@ -96,7 +96,7 @@ func TestGameHandler_Records(t *testing.T) {
 		f := &fakeGames{}
 		w := gameRequest(gameRouter(f, true), http.MethodGet, "/games/records"+query, "")
 		var res struct{ Records []domain.GameRecord }
-		if json.Unmarshal(w.Body.Bytes(), &res); w.Code != 200 || len(res.Records) != 1 || res.Records[0].Best != 41_000 {
+		if json.Unmarshal(w.Body.Bytes(), &res); w.Code != 200 || len(res.Records) != 1 || res.Records[0].Best != 410 {
 			t.Errorf("%q: %d %s", query, w.Code, w.Body)
 		}
 		if (want == nil) != (f.folder == nil) || (want != nil && *want != *f.folder) {
@@ -116,30 +116,30 @@ func TestGameHandler_Result(t *testing.T) {
 	folder := uuid.New()
 	f := &fakeGames{}
 	w := gameRequest(gameRouter(f, true), http.MethodPost, "/games/result",
-		`{"game":"articles","folder_id":"`+folder.String()+`","score":17,"of":20}`)
-	if w.Code != 200 || f.game != "articles" || f.score != 17 || f.of == nil || *f.of != 20 || f.folder == nil || f.folder.ID != folder {
+		`{"game":"assemble","folder_id":"`+folder.String()+`","score":7,"of":10}`)
+	if w.Code != 200 || f.game != "assemble" || f.score != 7 || f.of == nil || *f.of != 10 || f.folder == nil || f.folder.ID != folder {
 		t.Fatalf("%d %s, %+v", w.Code, w.Body, f)
 	}
 	var res map[string]any
 	json.Unmarshal(w.Body.Bytes(), &res) //nolint:errcheck
 	rec, _ := res["record"].(map[string]any)
-	if res["new_record"] != true || res["previous"] != float64(45_000) || rec["game"] != "articles" || rec["best"] != float64(17) ||
-		rec["best_of"] != float64(20) || rec["plays"] != float64(3) {
+	if res["new_record"] != true || res["previous"] != float64(45_000) || rec["game"] != "assemble" || rec["best"] != float64(7) ||
+		rec["best_of"] != float64(10) || rec["plays"] != float64(3) {
 		t.Errorf("body: %s", w.Body)
 	}
 
 	f = &fakeGames{}
-	if w := gameRequest(gameRouter(f, true), http.MethodPost, "/games/result", `{"game":"pairs","folder_id":"none","score":30000}`); w.Code != 200 ||
+	if w := gameRequest(gameRouter(f, true), http.MethodPost, "/games/result", `{"game":"articles","folder_id":"none","score":300}`); w.Code != 200 ||
 		f.folder == nil || !f.folder.None || f.of != nil {
 		t.Errorf("none: %d %+v", w.Code, f.folder)
 	}
 
 	for name, body := range map[string]string{
 		"bad json":     `{`,
-		"no game":      `{"folder_id":"all","score":30000}`,
-		"no score":     `{"game":"pairs","folder_id":"all"}`,
-		"score string": `{"game":"pairs","folder_id":"all","score":"fast"}`,
-		"bad folder":   `{"game":"pairs","folder_id":"x","score":30000}`,
+		"no game":      `{"folder_id":"all","score":300}`,
+		"no score":     `{"game":"articles","folder_id":"all"}`,
+		"score string": `{"game":"articles","folder_id":"all","score":"fast"}`,
+		"bad folder":   `{"game":"articles","folder_id":"x","score":300}`,
 	} {
 		f := &fakeGames{}
 		if w := gameRequest(gameRouter(f, true), http.MethodPost, "/games/result", body); w.Code != http.StatusBadRequest || f.calls != 0 {
@@ -152,7 +152,7 @@ func TestGameHandler_Result(t *testing.T) {
 		t.Errorf("invalid result: %d", w.Code)
 	}
 	if w := gameRequest(gameRouter(&fakeGames{err: domain.ErrNotFound}, true), http.MethodPost, "/games/result",
-		`{"game":"pairs","folder_id":"`+folder.String()+`","score":30000}`); w.Code != http.StatusNotFound {
+		`{"game":"articles","folder_id":"`+folder.String()+`","score":300}`); w.Code != http.StatusNotFound {
 		t.Errorf("foreign folder: %d", w.Code)
 	}
 }

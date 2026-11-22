@@ -55,8 +55,8 @@ func (h *GameHandler) Records(c *gin.Context) {
 }
 
 // Result handles POST /api/games/result {"game", "folder_id": "<uuid|none|all>", "score", "of"}
-// → {"record": {...}, "new_record": bool, "previous": int|null}. Pairs: score = ms with the
-// penalties, no of; articles: score right on the first try, of = the nouns played.
+// → {"record": {...}, "new_record": bool, "previous": int|null}. Articles: score = the points, no
+// of; assemble: score = the words right without a mistake, of = the words played.
 func (h *GameHandler) Result(c *gin.Context) {
 	if !h.require(c) {
 		return

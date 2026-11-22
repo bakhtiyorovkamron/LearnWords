@@ -670,8 +670,8 @@ export const practiceApi = {
 }
 
 // Folder games (feature folder_games): only each game's best per folder is kept; never the Leitner boxes.
-export type GameName = 'pairs' | 'articles'
-/** A best result: pairs → ms with the penalties (lower is better); articles → points out of best_of. */
+export type GameName = 'articles' | 'assemble'
+/** A best result: articles → points (best_of null); assemble → words right out of best_of. */
 export interface GameRecord { game: GameName; best: number; best_of: number | null; plays: number }
 /** new_record: the first or a better result; previous: the best it beat (null for the first). */
 export interface GameResultResponse { record: GameRecord; new_record: boolean; previous: number | null }

@@ -14,20 +14,21 @@ func TestValidateGameResult(t *testing.T) {
 		of    *int
 		ok    bool
 	}{
-		{"pairs: a time", GamePairs, 42_000, nil, true},
-		{"pairs: the shortest", GamePairs, 1000, nil, true},
-		{"pairs: the longest", GamePairs, 3_600_000, nil, true},
-		{"pairs: too fast", GamePairs, 999, nil, false},
-		{"pairs: too slow", GamePairs, 3_600_001, nil, false},
-		{"pairs: with of", GamePairs, 42_000, of(12), false},
-		{"articles: 17/20", GameArticles, 17, of(20), true},
-		{"articles: none right", GameArticles, 0, of(20), true},
-		{"articles: all right", GameArticles, 50, of(50), true},
-		{"articles: no of", GameArticles, 17, nil, false},
-		{"articles: of 0", GameArticles, 0, of(0), false},
-		{"articles: of over 50", GameArticles, 17, of(51), false},
-		{"articles: more than of", GameArticles, 21, of(20), false},
-		{"articles: negative", GameArticles, -1, of(20), false},
+		{"articles: points", GameArticles, 340, nil, true},
+		{"articles: no points", GameArticles, 0, nil, true},
+		{"articles: the most", GameArticles, 100_000, nil, true},
+		{"articles: over the most", GameArticles, 100_001, nil, false},
+		{"articles: negative", GameArticles, -1, nil, false},
+		{"articles: with of", GameArticles, 17, of(20), false},
+		{"assemble: 7/10", GameAssemble, 7, of(10), true},
+		{"assemble: none right", GameAssemble, 0, of(4), true},
+		{"assemble: all right", GameAssemble, 10, of(10), true},
+		{"assemble: no of", GameAssemble, 7, nil, false},
+		{"assemble: of 0", GameAssemble, 0, of(0), false},
+		{"assemble: of over 10", GameAssemble, 7, of(11), false},
+		{"assemble: more than of", GameAssemble, 5, of(4), false},
+		{"assemble: negative", GameAssemble, -1, of(10), false},
+		{"pairs is gone", "pairs", 42_000, nil, false},
 		{"unknown game", "sprint", 10, nil, false},
 		{"no game", "", 10, nil, false},
 	} {
@@ -42,17 +43,24 @@ func TestValidateGameResult(t *testing.T) {
 }
 
 func TestGameCatalog(t *testing.T) {
-	pairs, _ := GameByName(GamePairs)
-	articles, _ := GameByName(GameArticles)
-	if !pairs.LowerIsBetter || pairs.NeedsOf || articles.LowerIsBetter || !articles.NeedsOf {
-		t.Errorf("pairs %+v, articles %+v", pairs, articles)
+	articles, okA := GameByName(GameArticles)
+	assemble, okB := GameByName(GameAssemble)
+	if !okA || !okB || articles.LowerIsBetter || articles.NeedsOf || assemble.LowerIsBetter || !assemble.NeedsOf {
+		t.Errorf("articles %+v, assemble %+v", articles, assemble)
+	}
+	if len(GameCatalog) != 2 || GameCatalog[0].Name != GameArticles || GameCatalog[1].Name != GameAssemble {
+		t.Errorf("catalog %+v", GameCatalog)
+	}
+	if _, ok := GameByName("pairs"); ok {
+		t.Error("pairs is still in the catalog")
 	}
 }
 
 func TestGameMerge(t *testing.T) {
 	of := func(n int) *int { return &n }
-	pairs, _ := GameByName(GamePairs)
 	articles, _ := GameByName(GameArticles)
+	assemble, _ := GameByName(GameAssemble)
+	timed := GameSpec{Name: "timed", LowerIsBetter: true} // no timed game in the catalog now; Merge still handles one
 	stored := func(best int, bestOf *int) *GameRecord { return &GameRecord{Best: best, BestOf: bestOf, Plays: 3} }
 
 	for _, c := range []struct {
@@ -66,14 +74,17 @@ func TestGameMerge(t *testing.T) {
 		newBest  bool
 		previous *int
 	}{
-		{"pairs: first", pairs, nil, 40_000, nil, 40_000, nil, true, nil},
-		{"pairs: faster is better", pairs, stored(40_000, nil), 35_000, nil, 35_000, nil, true, of(40_000)},
-		{"pairs: slower is worse", pairs, stored(40_000, nil), 45_000, nil, 40_000, nil, false, nil},
-		{"pairs: a tie is no record", pairs, stored(40_000, nil), 40_000, nil, 40_000, nil, false, nil},
-		{"articles: first", articles, nil, 12, of(20), 12, of(20), true, nil},
-		{"articles: more is better", articles, stored(12, of(20)), 17, of(18), 17, of(18), true, of(12)},
-		{"articles: fewer is worse", articles, stored(12, of(20)), 9, of(20), 12, of(20), false, nil},
-		{"articles: a tie keeps the old of", articles, stored(12, of(20)), 12, of(15), 12, of(20), false, nil},
+		{"timed: first", timed, nil, 40_000, nil, 40_000, nil, true, nil},
+		{"timed: faster is better", timed, stored(40_000, nil), 35_000, nil, 35_000, nil, true, of(40_000)},
+		{"timed: slower is worse", timed, stored(40_000, nil), 45_000, nil, 40_000, nil, false, nil},
+		{"articles: first", articles, nil, 340, nil, 340, nil, true, nil},
+		{"articles: more points is better", articles, stored(340, nil), 520, nil, 520, nil, true, of(340)},
+		{"articles: fewer is worse", articles, stored(340, nil), 120, nil, 340, nil, false, nil},
+		{"articles: a tie is no record", articles, stored(340, nil), 340, nil, 340, nil, false, nil},
+		{"assemble: first", assemble, nil, 6, of(10), 6, of(10), true, nil},
+		{"assemble: more is better", assemble, stored(6, of(10)), 7, of(8), 7, of(8), true, of(6)},
+		{"assemble: fewer is worse", assemble, stored(6, of(10)), 4, of(10), 6, of(10), false, nil},
+		{"assemble: a tie keeps the old of", assemble, stored(6, of(10)), 6, of(6), 6, of(10), false, nil},
 	} {
 		rec, isNew, prev := c.spec.Merge(c.stored, c.score, c.of)
 		wantPlays := 1

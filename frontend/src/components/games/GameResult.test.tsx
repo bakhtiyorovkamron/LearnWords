@@ -17,11 +17,9 @@ const word = (n: number, over: Partial<GameWord> = {}): GameWord => ({
   id: `c${n}`, context_id: 'x', word: `Wort${n}`, translation: `слово${n}`, transcription: '', language: 'de', created_at: '',
   translation_language: 'ru', box_level: 1, has_example: false, ...over,
 })
-const pairs = gameById('pairs')!
+const assemble = gameById('assemble')!
 const articles = gameById('articles')!
-const pairsResult = (mistakes: GameWord[] = []): FinishedGame => ({
-  score: 38_000 + mistakes.length * 2000, of: null, words: 8, mistakes, elapsedMs: 38_000, penaltyMs: mistakes.length * 2000,
-})
+const assembleResult = (mistakes: GameWord[] = []): FinishedGame => ({ score: 8 - mistakes.length, of: 8, words: 8, mistakes, hints: 1 })
 type Save = { pending: boolean; error: boolean; data?: GameResultResponse }
 const saved = (data: GameResultResponse): Save => ({ pending: false, error: false, data })
 
@@ -32,7 +30,7 @@ function show(props: Partial<React.ComponentProps<typeof GameResult>> = {}) {
   const onBack = vi.fn()
   render(
     <QueryClientProvider client={qc}>
-      <GameResult game={pairs} folder="f1" result={pairsResult()} save={{ pending: true, error: false }}
+      <GameResult game={assemble} folder="f1" result={assembleResult()} save={{ pending: true, error: false }}
         onAgain={onAgain} onBack={onBack} {...props} />
     </QueryClientProvider>,
   )
@@ -51,45 +49,49 @@ beforeEach(async () => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('GameResult', () => {
-  it('the kicker (game · folder), the time, a placeholder while saving, the three cells', async () => {
-    show({ result: pairsResult([word(1), word(2)]) })
-    expect(await screen.findByText('Pairs · Tiere')).toBeTruthy()
-    expect(screen.getByTestId('game-score').textContent).toBe('0:42') // 38 s + 2 × 2 s
+  const cell = (label: string) => screen.getByText(label).previousElementSibling?.textContent
+
+  it('Build the word: the kicker (game · folder), right / of, a placeholder while saving; words · mistakes · hints', async () => {
+    show({ result: assembleResult([word(1), word(2)]) })
+    expect(await screen.findByText('Build the word · Tiere')).toBeTruthy()
+    expect(screen.getByTestId('game-score').textContent).toBe('6/8')
     expect(screen.getByTestId('game-record-pending')).toBeTruthy()
-    expect(screen.getByText('8')).toBeTruthy()
-    expect(screen.getByText('words')).toBeTruthy()
-    expect(screen.getByText('mistakes')).toBeTruthy()
-    expect(screen.getByText('+4 s')).toBeTruthy()
-    expect(screen.getByText('penalty')).toBeTruthy()
+    expect(cell('words')).toBe('8')
+    expect(cell('mistakes')).toBe('2')
+    expect(cell('hint')).toBe('1')
   })
 
-  it('a new record: "New best · was …" in the accent; the first one: "Your first best"', () => {
-    show({ save: saved({ record: { game: 'pairs', best: 42_000, best_of: null, plays: 4 }, new_record: true, previous: 45_500 }) })
-    expect(pill()).toBe('New best · was 0:45')
+  it('a new record: "New best · was …" in the accent, with the old best’s "out of"; the first one: "Your first best"', () => {
+    show({
+      before: { game: 'assemble', best: 6, best_of: 10, plays: 3 },
+      save: saved({ record: { game: 'assemble', best: 7, best_of: 8, plays: 4 }, new_record: true, previous: 6 }),
+    })
+    expect(pill()).toBe('New best · was 6/10')
     expect(screen.getByTestId('game-record').className).toContain('bg-accent/15')
     cleanup()
-    show({ save: saved({ record: { game: 'pairs', best: 42_000, best_of: null, plays: 1 }, new_record: true, previous: null }) })
+    show({ save: saved({ record: { game: 'assemble', best: 7, best_of: 8, plays: 1 }, new_record: true, previous: null }) })
     expect(pill()).toBe('Your first best')
   })
 
   it('no record: the best to beat, plain', () => {
-    show({ save: saved({ record: { game: 'pairs', best: 31_000, best_of: null, plays: 5 }, new_record: false, previous: null }) })
-    expect(pill()).toBe('Best: 0:31')
+    show({ save: saved({ record: { game: 'assemble', best: 7, best_of: 8, plays: 5 }, new_record: false, previous: null }) })
+    expect(pill()).toBe('Best: 7/8')
     expect(screen.getByTestId('game-record').className).not.toContain('bg-accent/15')
   })
 
-  it('der · die · das: 17/20, the old best with its "out of", the time cell; "all words" as the folder', async () => {
+  it('der · die · das: the points, the old best in points; points · level · mistakes; "all words" as the folder', async () => {
     show({
       game: articles, folder: 'all',
-      result: { score: 17, of: 20, words: 20, mistakes: [], elapsedMs: 75_000, penaltyMs: 0 },
-      before: { game: 'articles', best: 15, best_of: 19, plays: 2 },
-      save: saved({ record: { game: 'articles', best: 17, best_of: 20, plays: 3 }, new_record: true, previous: 15 }),
+      result: { score: 340, of: null, words: 31, mistakes: [word(1), word(2), word(3)], level: 4 },
+      before: { game: 'articles', best: 280, best_of: null, plays: 2 },
+      save: saved({ record: { game: 'articles', best: 340, best_of: null, plays: 3 }, new_record: true, previous: 280 }),
     })
     expect(screen.getByText('der · die · das · All words')).toBeTruthy()
-    expect(screen.getByTestId('game-score').textContent).toBe('17/20')
-    expect(pill()).toBe('New best · was 15/19')
-    expect(screen.getByText('1:15')).toBeTruthy()
-    expect(screen.getByText('time')).toBeTruthy()
+    expect(screen.getByTestId('game-score').textContent).toBe('340')
+    expect(pill()).toBe('New best · was 280')
+    expect(cell('points')).toBe('340')
+    expect(cell('level')).toBe('4')
+    expect(cell('mistakes')).toBe('3')
   })
 
   it('the save failed: a small error line', () => {
@@ -104,7 +106,7 @@ describe('GameResult', () => {
   })
 
   it('"Review later" marks every mistake, then shows the done state and refreshes the lists', async () => {
-    const { invalidate } = show({ result: pairsResult([word(1, { word: 'der Hund', article: 'der' }), word(2)]) })
+    const { invalidate } = show({ result: assembleResult([word(1, { word: 'der Hund', article: 'der' }), word(2)]) })
     expect(screen.getAllByTestId('game-mistake').map((r) => r.textContent)).toEqual(['der Hundслово1', 'Wort2слово2'])
     expect(screen.getByText('These words will come first in the cards and in training.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Review later · 2' }))
@@ -121,7 +123,7 @@ describe('GameResult', () => {
   it('"Review later" fails: a toast, and the button can be pressed again', async () => {
     const { toast } = await import('../Toaster')
     vi.mocked(wordsApi.setRepeat).mockRejectedValue(new Error('down'))
-    show({ result: pairsResult([word(1)]) })
+    show({ result: assembleResult([word(1)]) })
     const button = screen.getByRole('button', { name: 'Review later · 1' })
     fireEvent.click(button)
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't save the mark"))

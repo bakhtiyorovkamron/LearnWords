@@ -3,9 +3,9 @@ import type { LucideIcon } from 'lucide-react'
 import { CloseButton } from '../Sheet'
 
 /**
- * The top of a game: the X on the left, the title and a sub line in the middle, a pill (the clock)
+ * The top of a game: the X on the left, the title and a sub line in the middle, a pill (the points)
  * on the right, the progress bar under them. The left and right columns are the same width, so the
- * title stays centred. `children` sit under the pill (the "+2 s" of a miss).
+ * title stays centred. `children` sit under the pill.
  */
 export function GameHeader({ title, sub, pill, progress, onClose, children }: {
   title: string

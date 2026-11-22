@@ -5,12 +5,12 @@ import "fmt"
 // Folder games (behind FeatureFolderGames): small games over the words of one folder. They never
 // touch the Leitner schedule; only each game's best result per folder is kept (game_records).
 const (
-	GamePairs    = "pairs"    // match words with their translations; the score is the time in ms, penalties included
-	GameArticles = "articles" // der · die · das: the score is the nouns right on the first try, out of `of`
+	GameArticles = "articles" // der · die · das, falling words: the score is the points, no `of`
+	GameAssemble = "assemble" // build the word from its letters: the words right without a mistake, out of `of`
 )
 
-// GameSpec describes a game of the catalog. LowerIsBetter: a time (pairs), otherwise points.
-// NeedsOf: the score is "out of" a total (17/20), which comes with it.
+// GameSpec describes a game of the catalog. LowerIsBetter: a time, otherwise points (no game of
+// the catalog is timed now). NeedsOf: the score is "out of" a total (7/10), which comes with it.
 type GameSpec struct {
 	Name          string
 	LowerIsBetter bool
@@ -19,8 +19,8 @@ type GameSpec struct {
 
 // GameCatalog lists the games a result may be saved for.
 var GameCatalog = []GameSpec{
-	{Name: GamePairs, LowerIsBetter: true},
-	{Name: GameArticles, NeedsOf: true},
+	{Name: GameArticles},
+	{Name: GameAssemble, NeedsOf: true},
 }
 
 // GameByName looks a game up in the catalog.
@@ -34,7 +34,7 @@ func GameByName(name string) (GameSpec, bool) {
 }
 
 // GameRecord is a user's best result in one game for one folder. BestOf is the "out of" of the
-// best (17/20), nil for pairs; Plays counts every saved result, record or not.
+// best (7/10), nil for articles; Plays counts every saved result, record or not.
 type GameRecord struct {
 	Game   string `json:"game"`
 	Best   int    `json:"best"`
@@ -44,32 +44,31 @@ type GameRecord struct {
 
 // Limits of a result.
 const (
-	PairsMinMs   = 1000      // a full board takes longer than a second
-	PairsMaxMs   = 3_600_000 // an hour
-	ArticlesMaxN = 50
+	ArticlesMaxPoints = 100_000 // points: 10 × level per noun, the game ends after three misses
+	AssembleMaxWords  = 10      // words in one game
 )
 
-// ValidateGameResult checks a result for the game and returns its spec. Pairs: a time of
-// PairsMinMs..PairsMaxMs and no `of`. Articles: of 1..ArticlesMaxN and a score 0..of.
+// ValidateGameResult checks a result for the game and returns its spec. Articles: points
+// 0..ArticlesMaxPoints and no `of`. Assemble: of 1..AssembleMaxWords and a score 0..of.
 func ValidateGameResult(game string, score int, of *int) (GameSpec, error) {
 	spec, ok := GameByName(game)
 	if !ok {
 		return GameSpec{}, fmt.Errorf("%w: unknown game", ErrValidation)
 	}
 	switch spec.Name {
-	case GamePairs:
-		if of != nil {
-			return GameSpec{}, fmt.Errorf("%w: pairs takes no of", ErrValidation)
-		}
-		if score < PairsMinMs || score > PairsMaxMs {
-			return GameSpec{}, fmt.Errorf("%w: pairs score must be %d..%d ms", ErrValidation, PairsMinMs, PairsMaxMs)
-		}
 	case GameArticles:
-		if of == nil || *of < 1 || *of > ArticlesMaxN {
-			return GameSpec{}, fmt.Errorf("%w: articles needs of 1..%d", ErrValidation, ArticlesMaxN)
+		if of != nil {
+			return GameSpec{}, fmt.Errorf("%w: articles takes no of", ErrValidation)
+		}
+		if score < 0 || score > ArticlesMaxPoints {
+			return GameSpec{}, fmt.Errorf("%w: articles score must be 0..%d points", ErrValidation, ArticlesMaxPoints)
+		}
+	case GameAssemble:
+		if of == nil || *of < 1 || *of > AssembleMaxWords {
+			return GameSpec{}, fmt.Errorf("%w: assemble needs of 1..%d", ErrValidation, AssembleMaxWords)
 		}
 		if score < 0 || score > *of {
-			return GameSpec{}, fmt.Errorf("%w: articles score must be 0..of", ErrValidation)
+			return GameSpec{}, fmt.Errorf("%w: assemble score must be 0..of", ErrValidation)
 		}
 	}
 	return spec, nil

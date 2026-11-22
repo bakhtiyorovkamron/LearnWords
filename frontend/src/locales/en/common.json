@@ -428,19 +428,25 @@
     "record": "best {{value}}",
     "wordsFromFolder_one": "{{count}} word from the folder",
     "wordsFromFolder_other": "{{count}} words from the folder",
-    "pairs": {
-      "name": "Pairs",
-      "rule": "Match each word with its translation. Every mistake adds 2 seconds.",
-      "hint": "Tap a word, then its translation"
-    },
     "articles": {
       "name": "der · die · das",
-      "rule": "Pick the article: der, die or das. Miss one and the word comes back at the end.",
+      "rule": "Words fall — tap the basket with the right article. Faster every level, three lives.",
       "fact": "Nouns from the folder"
     },
-    "round": "round {{n}} of {{total}}",
+    "assemble": {
+      "name": "Build the word",
+      "rule": "See the translation — build the word from its letters. A hint costs 3 points.",
+      "prompt": "Build the word in {{langName}}",
+      "hint": "Hint · −3",
+      "clear": "Clear",
+      "right": "Correct!",
+      "wrong": "The right answer:",
+      "next": "Next"
+    },
     "progress": "{{n}} of {{total}}",
-    "streak": "streak {{n}}",
+    "level": "level {{n}}",
+    "lifeWrong": "wrong basket · −1 life",
+    "lifeFell": "it fell · −1 life",
     "notEnough": "This game needs at least 4 words with a translation",
     "notEnoughNouns": "You need at least 4 nouns with an article",
     "back": "Back to the folder",
@@ -454,10 +460,11 @@
       "words_other": "words",
       "mistakes_one": "mistake",
       "mistakes_other": "mistakes",
-      "penalty": "penalty",
-      "time": "time"
+      "points": "points",
+      "level": "level",
+      "hints_one": "hint",
+      "hints_other": "hints"
     },
-    "seconds": "+{{n}} s",
     "mistakes": "Mistakes",
     "markRepeat": "Review later · {{count}}",
     "marked": "We'll review them first · {{count}}",

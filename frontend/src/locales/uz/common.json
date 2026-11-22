@@ -428,19 +428,25 @@
     "record": "rekord {{value}}",
     "wordsFromFolder_one": "papkadan {{count}} ta so‘z",
     "wordsFromFolder_other": "papkadan {{count}} ta so‘z",
-    "pairs": {
-      "name": "Juftlar",
-      "rule": "So‘zni tarjimasi bilan juftlang. Har bir xato 2 soniya qo‘shadi.",
-      "hint": "So‘zni, keyin tarjimasini bosing"
-    },
     "articles": {
       "name": "der · die · das",
-      "rule": "Artiklni tanlang: der, die yoki das. Xato qilsangiz, so‘z oxirida yana chiqadi.",
+      "rule": "So‘zlar tushadi — kerakli artikl savatini bosing. Har bosqichda tezroq, uchta jon.",
       "fact": "Papkadagi otlar"
     },
-    "round": "raund {{n}}/{{total}}",
+    "assemble": {
+      "name": "So‘zni yig‘",
+      "rule": "Tarjimani ko‘rib, so‘zni harflardan yig‘ing. Yordam 3 ochko turadi.",
+      "prompt": "So‘zni yig‘ing",
+      "hint": "Yordam · −3",
+      "clear": "O‘chirish",
+      "right": "To‘g‘ri!",
+      "wrong": "To‘g‘risi:",
+      "next": "Keyingisi"
+    },
     "progress": "{{n}}/{{total}}",
-    "streak": "ketma-ket {{n}}",
+    "level": "{{n}}-bosqich",
+    "lifeWrong": "noto‘g‘ri savat · −1 jon",
+    "lifeFell": "tushib ketdi · −1 jon",
     "notEnough": "Bu o‘yin uchun kamida 4 ta tarjimali so‘z kerak",
     "notEnoughNouns": "Kamida 4 ta artiklli ot kerak",
     "back": "Papkaga qaytish",
@@ -454,10 +460,11 @@
       "words_other": "so‘z",
       "mistakes_one": "xato",
       "mistakes_other": "xato",
-      "penalty": "jarima",
-      "time": "vaqt"
+      "points": "ochko",
+      "level": "bosqich",
+      "hints_one": "yordam",
+      "hints_other": "yordam"
     },
-    "seconds": "+{{n}} s",
     "mistakes": "Xatolar",
     "markRepeat": "Keyinroq takrorlash · {{count}}",
     "marked": "Birinchi takrorlaymiz · {{count}}",

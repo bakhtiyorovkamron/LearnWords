@@ -45,6 +45,9 @@ const CONTENT: Record<LearningLang, {
 const LS_KEY = 'learning_language'
 const isLang = (v: string | null): v is LearningLang => !!v && v in CONTENT
 
+/** The t() vars of a learning language by its code (German for an unknown one), for components given only the code. */
+export const learningVars = (code: string) => CONTENT[isLang(code) ? code : 'de'].vars
+
 // The language the current user learns (from /api/me, chosen at registration).
 // The last known value is cached in localStorage so the UI never flashes "DE" while /api/me loads.
 // `vars` must be passed to t() for strings that mention the language: t('key', learning.vars).
