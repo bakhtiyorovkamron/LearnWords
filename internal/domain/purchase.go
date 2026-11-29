@@ -18,6 +18,7 @@ type Pack struct {
 
 // Packs is the price list, in display order.
 var Packs = []Pack{
+	{ID: "photo_10", Feature: FeaturePhotoImport, Amount: 10, PriceUZS: 9000},
 	{ID: "photo_35", Feature: FeaturePhotoImport, Amount: 35, PriceUZS: 25000},
 	{ID: "photo_100", Feature: FeaturePhotoImport, Amount: 100, PriceUZS: 59000},
 }

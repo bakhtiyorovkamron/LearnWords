@@ -452,14 +452,17 @@ func TestPurchases_CreateListCancel(t *testing.T) {
 	w := e.as(e.user, "GET", "/me/purchases", "")
 	m := decode(t, w)
 	packs, _ := m["packs"].([]any)
-	if w.Code != 200 || len(packs) != 2 {
+	if w.Code != 200 || len(packs) != 3 {
 		t.Fatalf("overview: %d %s", w.Code, w.Body)
 	}
-	if p := packs[0].(map[string]any); p["id"] != "photo_35" || p["feature"] != "photo_import" || p["amount"] != float64(35) || p["price_uzs"] != float64(25000) {
+	if p := packs[0].(map[string]any); p["id"] != "photo_10" || p["feature"] != "photo_import" || p["amount"] != float64(10) || p["price_uzs"] != float64(9000) {
 		t.Errorf("first pack: %v", p)
 	}
-	if p := packs[1].(map[string]any); p["id"] != "photo_100" || p["amount"] != float64(100) || p["price_uzs"] != float64(59000) {
+	if p := packs[1].(map[string]any); p["id"] != "photo_35" || p["feature"] != "photo_import" || p["amount"] != float64(35) || p["price_uzs"] != float64(25000) {
 		t.Errorf("second pack: %v", p)
+	}
+	if p := packs[2].(map[string]any); p["id"] != "photo_100" || p["amount"] != float64(100) || p["price_uzs"] != float64(59000) {
+		t.Errorf("third pack: %v", p)
 	}
 	if pay := m["payment"].(map[string]any); pay["card_number"] != testCard || pay["card_holder"] != "TEST HOLDER" || pay["telegram"] != "yodla_help" {
 		t.Errorf("payment: %v", pay)

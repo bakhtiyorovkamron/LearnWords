@@ -17,6 +17,7 @@ vi.mock('../api/endpoints', async (importOriginal) => {
 const CARD = '0000111122223333'
 const overview = (requests: PurchaseRequest[] = [], telegram = 'yodla_help'): PurchaseOverview => ({
   packs: [
+    { id: 'photo_10', feature: 'photo_import', amount: 10, price_uzs: 9000 },
     { id: 'photo_35', feature: 'photo_import', amount: 35, price_uzs: 25000 },
     { id: 'photo_100', feature: 'photo_import', amount: 100, price_uzs: 59000 },
   ],
@@ -33,7 +34,7 @@ const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s/g, ' ')
 
 function renderSheet(mode: BuyMode = 'limit', onClose = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><MemoryRouter><BuySheet mode={mode} limit={5} onClose={onClose} /></MemoryRouter></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><BuySheet mode={mode} limit={2} onClose={onClose} /></MemoryRouter></QueryClientProvider>)
   return { onClose, qc }
 }
 
@@ -64,13 +65,15 @@ describe('BuySheet: packs', () => {
   it('"limit" mode: the used-up title, the subtitle with the daily limit, a card per pack', async () => {
     renderSheet('limit')
     const sheet = screen.getByRole('dialog', { name: "Today's free photos are used up" })
-    expect(sheet.textContent).toContain('You get 5 free photos every day.')
+    expect(sheet.textContent).toContain('You get 2 free photos every day.')
     const small = await screen.findByTestId('pack-photo_35')
     expect(text(small)).toContain('35 photos')
     expect(text(small)).toContain('25,000 UZS')
+    expect(text(screen.getByTestId('pack-photo_10'))).toContain('900 UZS per photo')
+    expect(screen.getAllByTestId(/^pack-/).map((el) => el.dataset.testid)).toEqual(['pack-photo_10', 'pack-photo_35', 'pack-photo_100'])
     expect(text(small)).toContain('714 UZS per photo') // 25 000 / 35, rounded
     expect(text(screen.getByTestId('pack-photo_100'))).toContain('590 UZS per photo')
-    // the lower price per photo gets the badge, and only that one
+    // the lowest price per photo gets the badge, and only that one
     expect(screen.getAllByTestId('best-badge')).toHaveLength(1)
     expect(within(screen.getByTestId('pack-photo_100')).getByTestId('best-badge').textContent).toBe('Best value')
   })

@@ -104,7 +104,7 @@ func (r *memFeatureRepo) SetOverride(_ context.Context, _ uuid.UUID, feature str
 func ip(n int) *int { return &n }
 
 // defaultPhotoLimit mirrors the catalog default of photo_import.
-const defaultPhotoLimit = 5
+const defaultPhotoLimit = 2
 
 func TestFeatures_DefaultsWithoutOverrides(t *testing.T) {
 	s := NewFeatureService(newMemFeatureRepo())
@@ -237,9 +237,9 @@ func TestFeatures_UsageResetsOnNextTashkentDay(t *testing.T) {
 func TestFeatures_Refund(t *testing.T) {
 	ctx, u := context.Background(), uuid.New()
 	s := NewFeatureService(newMemFeatureRepo())
-	_, _ = s.Consume(ctx, u, domain.FeaturePhotoImport, 3)
+	_, _ = s.Consume(ctx, u, domain.FeaturePhotoImport, defaultPhotoLimit)
 	_ = s.Refund(ctx, u, domain.FeaturePhotoImport, domain.ConsumeResult{FromDaily: 1})
-	if st, _ := s.State(ctx, u, domain.FeaturePhotoImport); st.UsedToday != 2 || *st.Remaining != defaultPhotoLimit-2 {
+	if st, _ := s.State(ctx, u, domain.FeaturePhotoImport); st.UsedToday != defaultPhotoLimit-1 || *st.Remaining != 1 {
 		t.Errorf("after refund: %+v", st)
 	}
 	_ = s.Refund(ctx, u, domain.FeaturePhotoImport, domain.ConsumeResult{FromDaily: 10}) // never below 0

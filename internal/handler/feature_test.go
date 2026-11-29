@@ -17,7 +17,7 @@ import (
 )
 
 // defaultPhotoLimit mirrors the catalog default of photo_import.
-const defaultPhotoLimit = 5
+const defaultPhotoLimit = 2
 
 type memFeatures struct {
 	mu      sync.Mutex
