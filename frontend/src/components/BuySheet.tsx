@@ -4,10 +4,9 @@ import { Link } from 'react-router-dom'
 import { Check, Copy, Loader2, MessageCircle, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { purchasesApi, type Pack, type PaymentInfo, type PurchaseOverview, type PurchaseRequest } from '../api/endpoints'
-import { apiErrorInfo, errorMessage } from '../api/client'
 import { EXTERNAL_LINK } from '../lib/contact'
 import { formatUZS } from '../lib/money'
-import { PURCHASES_KEY, isPaymentsUnavailable, pendingRequest, usePurchaseOverview } from '../lib/purchases'
+import { PURCHASES_KEY, pendingRequest, purchaseErrorText, useCreatePurchase, usePurchaseOverview } from '../lib/purchases'
 import { Sheet } from './Sheet'
 
 export type BuyMode = 'limit' | 'voluntary' // opened by a used-up daily limit, or by the user's own choice
@@ -18,7 +17,7 @@ const COPIED_MS = 2000
 export const groupCard = (card: string) => card.replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 ')
 
 /** The pack with the lowest price per photo; none when there is nothing to compare. */
-function bestPack(packs: Pack[]): Pack | null {
+export function bestPack(packs: Pack[]): Pack | null {
   if (packs.length < 2) return null
   return packs.reduce((a, b) => (b.price_uzs / b.amount < a.price_uzs / a.amount ? b : a))
 }
@@ -27,14 +26,17 @@ function bestPack(packs: Pack[]): Pack | null {
  * Buying photos, paid manually. Step A: choose a pack (creates a request). Step B: how to pay —
  * the card and the request's code for the transfer comment; or, when the server has no card, the
  * code to send in Telegram, where the payment is arranged. A user with an unpaid request opens
- * straight at step B for it. Payment data only comes from the server.
+ * straight at step B for it, as does a caller that passes startRequest (one it has just created).
+ * Payment data only comes from the server.
  */
-export function BuySheet({ mode, limit, onClose }: { mode: BuyMode; limit: number | null; onClose: () => void }) {
+export function BuySheet({ mode, limit, startRequest, onClose }: {
+  mode: BuyMode; limit: number | null; startRequest?: PurchaseRequest; onClose: () => void
+}) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const overview = usePurchaseOverview()
   // null: follow the overview (its pending request, else the packs); 'packs' after a cancel.
-  const [view, setView] = useState<PurchaseRequest | 'packs' | null>(null)
+  const [view, setView] = useState<PurchaseRequest | 'packs' | null>(startRequest ?? null)
   const pending = pendingRequest(overview.data)
   const request = view === 'packs' ? null : view ?? pending
   // Keep showing the request we opened with, so its fate below can be followed.
@@ -51,15 +53,7 @@ export function BuySheet({ mode, limit, onClose }: { mode: BuyMode; limit: numbe
   const setRequests = (f: (rs: PurchaseRequest[]) => PurchaseRequest[]) =>
     qc.setQueryData<PurchaseOverview>(PURCHASES_KEY, (o) => (o ? { ...o, requests: f(o.requests) } : o))
 
-  const create = useMutation({
-    mutationFn: (packId: string) => purchasesApi.create(packId),
-    onSuccess: (r) => {
-      setRequests((rs) => [r, ...rs.filter((x) => x.id !== r.id)])
-      setView(r)
-    },
-    // 3 unpaid requests already (maybe made on another device): re-read them.
-    onError: (e) => { if (apiErrorInfo(e).code === 'too_many_pending') void qc.invalidateQueries({ queryKey: PURCHASES_KEY }) },
-  })
+  const create = useCreatePurchase()
   const cancel = useMutation({
     mutationFn: (id: string) => purchasesApi.cancel(id),
     onSuccess: (_, id) => {
@@ -74,10 +68,7 @@ export function BuySheet({ mode, limit, onClose }: { mode: BuyMode; limit: numbe
   const title = request ? t(byCard ? 'buy.payTitle' : 'buy.payTitleTg')
     : mode === 'limit' ? t('buy.title') : t('buy.titleVoluntary')
   const failure = overview.error ?? create.error ?? cancel.error
-  const failureText = !failure ? null
-    : isPaymentsUnavailable(failure) ? t('buy.unavailable')
-    : apiErrorInfo(failure).code === 'too_many_pending' ? t('buy.tooMany')
-    : errorMessage(failure)
+  const failureText = failure ? purchaseErrorText(failure) : null
 
   return (
     <Sheet label={title} onClose={onClose}>
@@ -93,7 +84,7 @@ export function BuySheet({ mode, limit, onClose }: { mode: BuyMode; limit: numbe
               <li key={p.id}>
                 <PackCard pack={p} best={bestPack(overview.data!.packs)?.id === p.id} lang={i18n.language}
                   busy={create.isPending && create.variables === p.id} disabled={create.isPending}
-                  onChoose={() => create.mutate(p.id)} />
+                  onChoose={() => create.mutate(p.id, { onSuccess: setView })} />
               </li>
             ))}
           </ul>

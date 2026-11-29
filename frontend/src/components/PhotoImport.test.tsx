@@ -64,6 +64,7 @@ function renderIt() {
   render(<QueryClientProvider client={qc}><MemoryRouter><PhotoImport /></MemoryRouter></QueryClientProvider>)
   return qc
 }
+const quota = (text: string) => waitFor(() => expect(screen.getByTestId('photo-quota').textContent).toBe(text))
 const png = () => new File([new Uint8Array(100)], 'page.png', { type: 'image/png' })
 const pick = async (file: File) => fireEvent.change(await screen.findByTestId('photo-input'), { target: { files: [file] } })
 
@@ -91,10 +92,10 @@ describe('PhotoImport', () => {
 
   it('shows the quota left, lists the found words, and adds only the chosen ones', async () => {
     renderIt()
-    expect(await screen.findByText('Left today: 10 of 10')).toBeTruthy()
+    await quota('Left today: 10 of 10')
     await pick(png())
     expect(await screen.findByText('Words found: 3')).toBeTruthy()
-    expect(screen.getByText('Left today: 3 of 10')).toBeTruthy()
+    await quota('Left today: 3 of 10')
 
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
     expect(boxes.map((b) => b.checked)).toEqual([true, false, true]) // new ones preselected
@@ -294,7 +295,7 @@ describe('PhotoImport: rejected photos', () => {
   ])('the server\'s %s gets its text, "not charged", and refreshes the quota', async (code, text, status) => {
     vi.mocked(photoApi.import).mockRejectedValue(fail(status, { error: 'x', code }))
     renderIt()
-    await screen.findByText('Left today: 10 of 10')
+    await quota('Left today: 10 of 10')
     vi.mocked(meApi.get).mockClear()
     await pick(png())
     const alert = await screen.findByRole('alert')
@@ -306,7 +307,7 @@ describe('PhotoImport: rejected photos', () => {
   it('a device-side rejection does not re-read /me (nothing was used)', async () => {
     vi.mocked(photoLib.preparePhoto).mockRejectedValueOnce(new photoLib.PhotoQualityError('blurry'))
     renderIt()
-    await screen.findByText('Left today: 10 of 10')
+    await quota('Left today: 10 of 10')
     vi.mocked(meApi.get).mockClear()
     await pick(png())
     await screen.findByRole('alert')
@@ -340,13 +341,13 @@ describe('PhotoImport: a photo handed off from the Home page', () => {
     await waitFor(() => expect(photoApi.import).toHaveBeenCalledTimes(1))
     cleanup()
     renderIt()
-    await screen.findByText('Left today: 10 of 10')
+    await quota('Left today: 10 of 10')
     expect(photoApi.import).toHaveBeenCalledTimes(1)
   })
 
   it('without a handed-off photo nothing is read', async () => {
     renderIt()
-    await screen.findByText('Left today: 10 of 10')
+    await quota('Left today: 10 of 10')
     expect(photoApi.import).not.toHaveBeenCalled()
   })
 
@@ -392,24 +393,111 @@ describe('PhotoImport: bought photos', () => {
     expect(choose().disabled).toBe(false)
   })
 
-  it('only bought photos left: no dots, the upload stays on (the server spends a bought photo)', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true, 0, LIMIT, 4))
+  it('one free photo left: "1 of 2" in bold, and the "buy more" link beside it opens the sheet', async () => {
+    await i18n.changeLanguage('ru')
+    vi.mocked(meApi.get).mockResolvedValue(me(true, 1, 2))
     renderIt()
-    expect((await screen.findByTestId('photo-quota')).textContent).toBe('Free photos used up for today · bought photos left: 4')
-    expect(screen.queryAllByTestId('photo-dot')).toHaveLength(0)
-    expect(choose().disabled).toBe(false)
-    expect(screen.queryByText(/No photos left today/)).toBeNull()
+    const pill = await screen.findByTestId('photo-quota')
+    expect(pill.querySelector('b')!.textContent).toBe('1 из 2')
+    expect(screen.getAllByTestId('photo-dot').map((d) => d.getAttribute('data-filled'))).toEqual(['true', 'false'])
+    const more = await screen.findByRole('button', { name: 'Купить ещё фото' })
+    expect(more.parentElement).toBe(pill.parentElement) // one row
+    expect(more.className).toContain('ml-auto')
+    fireEvent.click(more)
+    expect(await screen.findByRole('dialog', { name: 'Купить фото' })).toBeTruthy()
   })
 
-  it('nothing left: the used-up line, the upload off, and a "Buy photos" button that opens the sheet', async () => {
-    vi.mocked(meApi.get).mockResolvedValue(me(true, 0, LIMIT, 0))
+  it('only bought photos left: used-up dots, the number, the hint, and the upload works', async () => {
+    vi.mocked(meApi.get).mockResolvedValue(me(true, 0, 2, 4))
     renderIt()
-    expect(await screen.findByText('No photos left today — 10 again tomorrow')).toBeTruthy()
-    expect(choose().disabled).toBe(true)
-    fireEvent.click(await screen.findByRole('button', { name: 'Buy photos' }))
-    const sheet = await screen.findByRole('dialog', { name: "Today's free photos are used up" })
-    expect(sheet.textContent).toContain('You get 10 free photos every day.')
-    expect(screen.queryByRole('button', { name: 'Buy more photos' })).toBeNull() // the button above is enough
+    const pill = await screen.findByTestId('photo-quota')
+    expect(pill.textContent).toBe('Free photos used up for today · bought photos left: 4')
+    expect(pill.querySelector('b')!.textContent).toBe('4')
+    expect(screen.getAllByTestId('photo-dot').map((d) => d.getAttribute('data-filled'))).toEqual(['false', 'false'])
+    expect(screen.getByText('This photo will come from the bought ones.')).toBeTruthy()
+    expect(screen.queryByText(/No photos left today/)).toBeNull()
+    expect(choose().disabled).toBe(false)
+    await pick(png())
+    await waitFor(() => expect(photoApi.import).toHaveBeenCalledTimes(1))
+  })
+
+  describe('nothing left', () => {
+    const THREE: PurchaseOverview['packs'] = [{ id: 'photo_10', feature: 'photo_import', amount: 10, price_uzs: 9000 }, ...PACKS]
+    const card = (id: string) => screen.getByTestId(`card-pack-${id}`)
+    const buy = () => screen.getByRole('button', { name: 'Buy photos' })
+    beforeEach(() => {
+      vi.mocked(meApi.get).mockResolvedValue(me(true, 0, 2, 0))
+      vi.mocked(purchasesApi.overview).mockResolvedValue({ ...overview(), packs: THREE })
+      vi.mocked(purchasesApi.create).mockResolvedValue(request({ pack_id: 'photo_100', amount: 100, price_uzs: 59000 }))
+    })
+
+    it('no upload button; the notice and three packs, the best one selected', async () => {
+      renderIt()
+      expect(await screen.findByText("Today's free photos are used up")).toBeTruthy()
+      expect(screen.getByText('2 more tomorrow. Or buy a pack — bought photos never expire.')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Choose a photo/ })).toBeNull()
+      expect(screen.queryByTestId('photo-quota')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Buy more photos' })).toBeNull()
+      const cards = screen.getAllByTestId(/^card-pack-/)
+      expect(cards.map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true'])
+      expect(within(card('photo_100')).getByTestId('card-best').textContent).toBe('Best value')
+      expect(screen.getAllByTestId('card-best')).toHaveLength(1)
+      expect(card('photo_10').textContent?.replace(/\s/g, ' ')).toBe('10photos9,000 UZS900 UZS per photo')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('"Buy" creates a request for the best pack and shows its payment step', async () => {
+      renderIt()
+      await screen.findByTestId('card-pack-photo_100')
+      fireEvent.click(buy())
+      expect(await screen.findByRole('dialog', { name: 'How to pay' })).toBeTruthy()
+      expect(purchasesApi.create).toHaveBeenCalledTimes(1)
+      expect(purchasesApi.create).toHaveBeenCalledWith('photo_100')
+      expect(screen.getByTestId('buy-code').textContent).toBe('YD-1234')
+      // the request now waits: its line took the packs' place
+      expect(screen.getByRole('button', { name: 'Request YD-1234 is waiting for payment' })).toBeTruthy()
+      expect(screen.queryByTestId('card-pack-photo_100')).toBeNull()
+    })
+
+    it('"Buy" takes the pack the user selected', async () => {
+      vi.mocked(purchasesApi.create).mockResolvedValue(request({ pack_id: 'photo_10', amount: 10, price_uzs: 9000 }))
+      renderIt()
+      fireEvent.click(await screen.findByTestId('card-pack-photo_10'))
+      expect(card('photo_10').getAttribute('aria-pressed')).toBe('true')
+      expect(card('photo_10').className).toContain('ring-2')
+      expect(card('photo_100').getAttribute('aria-pressed')).toBe('false')
+      expect(purchasesApi.create).not.toHaveBeenCalled() // selecting alone buys nothing
+      fireEvent.click(buy())
+      await screen.findByRole('dialog', { name: 'How to pay' })
+      expect(purchasesApi.create).toHaveBeenCalledWith('photo_10')
+    })
+
+    it('a refused request says why, under the button', async () => {
+      vi.mocked(purchasesApi.create).mockRejectedValue(fail(409, { error: 'too many', code: 'too_many_pending' }))
+      renderIt()
+      await screen.findByTestId('card-pack-photo_100')
+      fireEvent.click(buy())
+      expect((await screen.findByRole('alert')).textContent).toBe('You already have unpaid requests — pay or cancel them first.')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('an unpaid request: its line instead of the packs', async () => {
+      vi.mocked(purchasesApi.overview).mockResolvedValue({ ...overview([request()]), packs: THREE })
+      renderIt()
+      expect(await screen.findByRole('button', { name: 'Request YD-1234 is waiting for payment' })).toBeTruthy()
+      expect(screen.queryByTestId('card-pack-photo_100')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Buy photos' })).toBeNull()
+    })
+
+    it('no packs from the API: the old line and a disabled button, nothing to buy', async () => {
+      vi.mocked(purchasesApi.overview).mockResolvedValue({ ...overview(), packs: [] })
+      renderIt()
+      expect(await screen.findByText('No photos left today — 2 again tomorrow')).toBeTruthy()
+      await waitFor(() => expect(purchasesApi.overview).toHaveBeenCalled())
+      expect(choose().disabled).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Buy photos' })).toBeNull()
+      expect(screen.queryByTestId(/^card-pack-/)).toBeNull()
+    })
   })
 
   it('with buying off nothing is offered', async () => {
@@ -452,12 +540,12 @@ describe('PhotoImport: bought photos', () => {
   it('after an import the line shows the bought photos the server reported, and /me is re-read', async () => {
     vi.mocked(meApi.get).mockResolvedValue(me(true, 0, LIMIT, 2))
     renderIt()
-    await screen.findByText('Free photos used up for today · bought photos left: 2')
+    await quota('Free photos used up for today · bought photos left: 2')
     vi.mocked(meApi.get).mockClear()
     vi.mocked(meApi.get).mockResolvedValue(me(true, 0, LIMIT, 1)) // what the server has now
     vi.mocked(photoApi.import).mockResolvedValue({ words, remaining: 0, credits: 1 })
     await pick(png())
-    expect(await screen.findByText('Free photos used up for today · bought photos left: 1')).toBeTruthy()
+    await quota('Free photos used up for today · bought photos left: 1')
     await waitFor(() => expect(meApi.get).toHaveBeenCalled())
   })
 

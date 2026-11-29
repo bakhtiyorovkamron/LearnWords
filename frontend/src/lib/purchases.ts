@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchasesApi, type PurchaseOverview, type PurchaseRequest } from '../api/endpoints'
-import { apiErrorInfo } from '../api/client'
+import { apiErrorInfo, errorMessage } from '../api/client'
+import i18n from '../i18n'
 
 export const PURCHASES_KEY = ['purchases'] as const
 
@@ -22,6 +23,27 @@ export function usePurchaseOverview(enabled = true) {
     refetchInterval: (q) => (pendingRequest(q.state.data) ? PENDING_POLL_MS : false),
     refetchIntervalInBackground: false,
   })
+}
+
+/** Creates a request for a pack and puts it first in the cached overview. */
+export function useCreatePurchase() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (packId: string) => purchasesApi.create(packId),
+    onSuccess: (r) => {
+      qc.setQueryData<PurchaseOverview>(PURCHASES_KEY, (o) =>
+        (o ? { ...o, requests: [r, ...o.requests.filter((x) => x.id !== r.id)] } : o))
+    },
+    // 3 unpaid requests already (maybe made on another device): re-read them.
+    onError: (e) => { if (apiErrorInfo(e).code === 'too_many_pending') void qc.invalidateQueries({ queryKey: PURCHASES_KEY }) },
+  })
+}
+
+/** What to tell the user when a purchase call failed. */
+export function purchaseErrorText(err: unknown): string {
+  if (isPaymentsUnavailable(err)) return i18n.t('buy.unavailable')
+  if (apiErrorInfo(err).code === 'too_many_pending') return i18n.t('buy.tooMany')
+  return errorMessage(err)
 }
 
 /** The request that waits for payment (the newest, if there are several). */

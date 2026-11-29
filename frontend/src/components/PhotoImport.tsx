@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Camera, Check, CircleAlert, Clock, Folder as FolderIcon, ShoppingBag } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { Camera, Check, CircleAlert, Clock, Folder as FolderIcon, Loader2, ShoppingBag } from 'lucide-react'
+import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { foldersApi, photoApi, searchApi, type Me, type PhotoImportResult, type PhotoWord, type PurchaseOverview } from '../api/endpoints'
+import { foldersApi, photoApi, searchApi, type Me, type Pack, type PhotoImportResult, type PhotoWord, type PurchaseOverview, type PurchaseRequest } from '../api/endpoints'
 import { apiErrorInfo, errorMessage, isFeatureError, isTelegramRequired } from '../api/client'
 import { ARTICLE_COLOR, splitArticle } from '../lib/article'
 import { useLearningLang } from '../lib/learningLang'
 import { useFeatures } from '../lib/features'
 import { PhotoQualityError, isPhotoType, preparePhoto } from '../lib/photo'
 import { takeHandedOffPhoto } from '../lib/photoHandoff'
-import { pendingRequest, usePurchaseOverview } from '../lib/purchases'
-import { BuySheet, type BuyMode } from './BuySheet'
+import { formatUZS } from '../lib/money'
+import { pendingRequest, purchaseErrorText, useCreatePurchase, usePurchaseOverview } from '../lib/purchases'
+import { BuySheet, bestPack, type BuyMode } from './BuySheet'
 import { FOLDER_COLORS, FolderSelect, useFolders } from './Folders'
 import { toast } from './Toaster'
 import { TelegramRequiredPrompt } from './WordLimitNotice'
@@ -60,6 +61,66 @@ function usePaidToast(overview: PurchaseOverview | undefined) {
   }, [overview, qc, t])
 }
 
+/** One dot per free photo of the day, the ones left in accent. Nothing above MAX_DOTS. */
+function QuotaDots({ limit, left }: { limit: number; left: number }) {
+  if (limit > MAX_DOTS) return null
+  // Up to 5 photos: roomy dots; up to 12: small ones (10 fit a 360 px screen); more: text only.
+  const small = limit > BIG_DOTS_UP_TO
+  return (
+    <span className={`flex shrink-0 ${small ? 'gap-1' : 'gap-1.5'}`} aria-hidden="true">
+      {Array.from({ length: limit }, (_, i) => (
+        <span key={i} data-testid="photo-dot" data-filled={i < left}
+          className={`${small ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full ${i < left ? 'bg-accent' : 'bg-dot-off'}`} />
+      ))}
+    </span>
+  )
+}
+
+/** A price that may break before the currency (only there): three cards leave little width on a phone. */
+const wrappable = (price: string) => price.replace(/\s(?=\S+$)/, ' ')
+
+/** Step A of buying, right in the card: the packs side by side (the best one selected) and "Buy". */
+function InlinePacks({ packs, onCreated }: { packs: Pack[]; onCreated: (r: PurchaseRequest) => void }) {
+  const { t, i18n } = useTranslation()
+  const create = useCreatePurchase()
+  const [chosen, setChosen] = useState<string | null>(null)
+  const best = bestPack(packs)
+  const selected = packs.find((p) => p.id === chosen) ?? best ?? packs[0]
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-3 gap-2 pt-1">
+        {packs.map((p) => (
+          <button key={p.id} type="button" data-testid={`card-pack-${p.id}`} aria-pressed={p.id === selected.id}
+            disabled={create.isPending} onClick={() => { create.reset(); setChosen(p.id) }}
+            className={`relative min-w-0 rounded-[14px] border px-1.5 pb-2.5 pt-3.5 text-center transition ${
+              p.id === best?.id ? 'border-accent bg-accent/8' : 'border-line bg-surface-2'} ${
+              p.id === selected.id ? 'ring-2 ring-accent' : ''}`}>
+            {p.id === best?.id && (
+              <span data-testid="card-best" className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-accent px-2 text-[10.5px] font-extrabold text-on-accent">
+                {t('buy.best')}
+              </span>
+            )}
+            <span className="block text-[26px] font-extrabold leading-none text-fg">{p.amount}</span>
+            <span className="block text-xs text-muted">{t('buy.unit', { count: p.amount })}</span>
+            <span className="mt-1.5 block text-[14.5px] font-bold tabular-nums text-fg">{wrappable(formatUZS(p.price_uzs, i18n.language))}</span>
+            <span className="block text-[11px] text-faint">
+              {t('buy.perPhoto', { price: formatUZS(Math.round(p.price_uzs / p.amount), i18n.language) })}
+            </span>
+          </button>
+        ))}
+      </div>
+      <button type="button" className="btn-primary h-[52px] w-full" aria-busy={create.isPending} disabled={create.isPending}
+        onClick={() => create.mutate(selected.id, { onSuccess: onCreated })}>
+        {create.isPending
+          ? <Loader2 size={18} aria-hidden="true" className="animate-spin" />
+          : <ShoppingBag size={18} aria-hidden="true" />}
+        {t('buy.cta')}
+      </button>
+      {create.error && <p role="alert" className="text-sm text-danger">{purchaseErrorText(create.error)}</p>}
+    </div>
+  )
+}
+
 /** Today as dd.MM — the default folder is named after the lesson day. */
 function todayLabel(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -81,7 +142,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
   const purchases = usePurchaseOverview(isOn('photo_import') && limit !== null)
   const canBuy = (purchases.data?.packs.length ?? 0) > 0
   const pending = pendingRequest(purchases.data)
-  const [buying, setBuying] = useState<BuyMode | null>(null)
+  const [buying, setBuying] = useState<{ mode: BuyMode; request?: PurchaseRequest } | null>(null)
   usePaidToast(purchases.data)
   const folders = useFolders()
   const input = useRef<HTMLInputElement>(null)
@@ -111,7 +172,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
       const info = apiErrorInfo(e)
       if (info.code === 'daily_limit') {
         qc.setQueryData<Me>(['me'], (m) => patchPhotoQuota(m, { remaining: 0, credits: info.credits }))
-        if (canBuy) setBuying('limit')
+        if (canBuy) setBuying({ mode: 'limit' })
       }
       void qc.invalidateQueries({ queryKey: ['me'] })
     },
@@ -182,6 +243,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
   const left = result ? result.remaining : remaining('photo_import')
   const bought = credits('photo_import')
   const exhausted = left === 0 && bought === 0 // with bought photos left the upload stays on
+  const offerPacks = exhausted && canBuy && limit !== null // the packs take the upload button's place
   const hasFolders = (folders.data?.length ?? 0) > 0
   const mode = hasFolders ? folderMode : 'new'
   const seg = (on: boolean) =>
@@ -230,56 +292,60 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
         <h2 className="flex items-center gap-2 text-lg font-bold text-fg"><Camera size={20} aria-hidden="true" className="text-accent-text" />{t('photo.title')}</h2>
         <p className="mt-1 text-sm text-muted">{t('photo.hint')}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <input ref={input} type="file" accept="image/*" className="hidden" data-testid="photo-input"
-          onChange={(e) => choose(e.target.files?.[0])} />
-        <button type="button" className="btn-primary" disabled={read.isPending || add.isPending || exhausted || disabled}
-          onClick={() => input.current?.click()}>
-          {read.isPending ? t('photo.reading') : (
-            <><Camera size={18} aria-hidden="true" />{result ? t('photo.another') : t('photo.choose')}</>
-          )}
-        </button>
-        {limit !== null && left !== null && (exhausted ? (
-          <>
-            <span className="text-sm text-faint">{t('photo.noneLeft', { limit })}</span>
-            {canBuy && (
-              <button type="button" className="btn-primary" onClick={() => setBuying('limit')}>
-                <ShoppingBag size={18} aria-hidden="true" />{t('buy.cta')}
-              </button>
-            )}
-          </>
-        ) : left === 0 ? (
-          <span data-testid="photo-quota" className="inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-sm text-muted">
-            {t('photo.creditsOnly', { n: bought })}
-          </span>
-        ) : (
-            <span data-testid="photo-quota" className="inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-sm text-muted">
-              {bought > 0 ? t('photo.leftWithCredits', { n: left, limit, credits: bought }) : t('photo.left', { n: left, limit })}
-              {/* Up to 5 photos: roomy dots; up to 12: small ones (10 fit a 360 px screen); more: text only. */}
-              {limit <= MAX_DOTS && (
-                <span className={`flex ${limit > BIG_DOTS_UP_TO ? 'gap-1' : 'gap-1.5'}`} aria-hidden="true">
-                  {Array.from({ length: limit }, (_, i) => (
-                    <span key={i} data-testid="photo-dot" data-filled={i < left}
-                      className={`${limit > BIG_DOTS_UP_TO ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full ${i < left ? 'bg-accent' : 'bg-dot-off'}`} />
-                  ))}
-                </span>
+      <input ref={input} type="file" accept="image/*" className="hidden" data-testid="photo-input"
+        onChange={(e) => choose(e.target.files?.[0])} />
+      {offerPacks ? (
+        <div className="rounded-[14px] border border-streak/35 bg-streak/10 px-3.5 py-3">
+          <p className="text-[15px] font-bold text-streak">{t('buy.title')}</p>
+          <p className="text-[13.5px] text-muted">{t('photo.exhaustedHint', { limit })}</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="btn-primary" disabled={read.isPending || add.isPending || exhausted || disabled}
+              onClick={() => input.current?.click()}>
+              {read.isPending ? t('photo.reading') : (
+                <><Camera size={18} aria-hidden="true" />{result ? t('photo.another') : t('photo.choose')}</>
               )}
-            </span>
-          ))}
-      </div>
-      {/* An unpaid request (opens its payment steps), else the voluntary "buy more" (the used-up state has its own button). */}
+            </button>
+            {/* Used up and nothing to sell (payments off). */}
+            {limit !== null && exhausted && <span className="text-sm text-faint">{t('photo.noneLeft', { limit })}</span>}
+          </div>
+          {limit !== null && left !== null && !exhausted && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              <span data-testid="photo-quota" className="inline-flex items-center gap-2">
+                <QuotaDots limit={limit} left={left} />
+                <span>
+                  {left === 0 ? (
+                    <Trans i18nKey="photo.creditsOnly" values={{ n: bought }}
+                      components={{ b: <b className="font-bold text-accent-text" /> }} />
+                  ) : (
+                    <Trans i18nKey={bought > 0 ? 'photo.leftWithCredits' : 'photo.left'} values={{ n: left, limit, credits: bought }}
+                      components={{ b: <b className="font-bold text-fg" /> }} />
+                  )}
+                </span>
+              </span>
+              {canBuy && !pending && (
+                <button type="button" onClick={() => setBuying({ mode: 'voluntary' })}
+                  className="ml-auto font-bold text-accent-text hover:underline">
+                  {t('photo.buyMore')}
+                </button>
+              )}
+            </div>
+          )}
+          {left === 0 && bought > 0 && <p className="text-[13px] text-faint">{t('photo.fromCredits')}</p>}
+        </div>
+      )}
+      {/* An unpaid request opens its payment steps; without one, the used-up card sells the packs. */}
       {limit !== null && canBuy && (pending ? (
-        <button type="button" onClick={() => setBuying('voluntary')}
-          className="-mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-text hover:underline">
+        <button type="button" onClick={() => setBuying({ mode: 'voluntary' })}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent-text hover:underline">
           <Clock size={14} aria-hidden="true" />{t('buy.pending', { code: pending.code })}
         </button>
-      ) : !exhausted && (
-        <button type="button" onClick={() => setBuying('voluntary')}
-          className="-mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-text hover:underline">
-          <ShoppingBag size={14} aria-hidden="true" />{t('photo.buyMore')}
-        </button>
+      ) : offerPacks && (
+        <InlinePacks packs={purchases.data!.packs} onCreated={(request) => setBuying({ mode: 'limit', request })} />
       ))}
-      {buying && <BuySheet mode={buying} limit={limit} onClose={() => setBuying(null)} />}
+      {buying && <BuySheet mode={buying.mode} startRequest={buying.request} limit={limit} onClose={() => setBuying(null)} />}
 
       {read.isPending && <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />}
 
