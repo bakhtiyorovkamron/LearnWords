@@ -136,23 +136,23 @@ function PayStep({ request, payment, lang, cancelling, onCancel, onDone, onOpenC
   const amount = formatUZS(request.price_uzs, lang)
   const byCard = payment.card_number !== ''
 
+  // Both boxes reach under the step number (-ml-9: its width and the gap): a 320 px phone needs the room.
   const codeBox = (
-    <div className="flex items-center justify-between gap-2 rounded-2xl bg-surface-2 p-3">
-      <span id={codeId} data-testid="buy-code" className="select-all font-mono text-2xl font-bold tracking-wider text-fg">{request.code}</span>
-      <CopyButton value={request.code} describedBy={codeId} />
+    <div className="-ml-9 flex items-center justify-between gap-2 rounded-2xl bg-surface-2 p-3">
+      <span id={codeId} data-testid="buy-code" className="min-w-0 select-all whitespace-nowrap font-mono text-2xl font-bold tracking-wider text-fg">{request.code}</span>
+      <CopyButton variant="compact" value={request.code} describedBy={codeId} />
     </div>
   )
   const steps = byCard ? [
     <>
       <p className="text-fg">{t('buy.step1', { amount })}</p>
-      <div className="rounded-2xl bg-surface-2 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span id={cardId} data-testid="buy-card" className="select-all whitespace-nowrap font-mono text-xl font-semibold tabular-nums tracking-wide text-fg">
-            {groupCard(payment.card_number)}
-          </span>
-          <CopyButton value={payment.card_number.replace(/\D/g, '')} describedBy={cardId} />
-        </div>
-        {payment.card_holder && <p data-testid="buy-holder" className="mt-1 text-sm text-muted">{payment.card_holder}</p>}
+      <div className="-ml-9 space-y-3 rounded-2xl bg-surface-2 p-4">
+        {/* One line always: the size follows the screen width. */}
+        <p id={cardId} data-testid="buy-card" className="select-all whitespace-nowrap font-mono text-[clamp(18px,6.2vw,24px)] font-bold tabular-nums tracking-wide text-fg">
+          {groupCard(payment.card_number)}
+        </p>
+        {payment.card_holder && <p data-testid="buy-holder" className="break-words text-sm text-muted">{payment.card_holder}</p>}
+        <CopyButton variant="block" value={payment.card_number.replace(/\D/g, '')} describedBy={cardId} />
       </div>
     </>,
     <><p className="text-fg">{t('buy.step2', { code: request.code })}</p>{codeBox}</>,
@@ -194,8 +194,11 @@ function PayStep({ request, payment, lang, cancelling, onCancel, onDone, onOpenC
   )
 }
 
-/** Copies value; says "Copied" for 2 s. Without clipboard access the text stays selectable (select-all). */
-function CopyButton({ value, describedBy }: { value: string; describedBy: string }) {
+/**
+ * Copies value; says "Copied" for 2 s. Without clipboard access the text stays selectable (select-all).
+ * compact: beside a short value; block: the full width, under a long one.
+ */
+function CopyButton({ value, describedBy, variant }: { value: string; describedBy: string; variant: 'compact' | 'block' }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const timer = useRef<number>()
@@ -215,7 +218,8 @@ function CopyButton({ value, describedBy }: { value: string; describedBy: string
   const Icon = copied ? Check : Copy
   return (
     <button type="button" onClick={() => void copy()} aria-describedby={describedBy}
-      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-semibold text-fg transition hover:bg-surface">
+      className={`inline-flex h-11 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-semibold text-fg transition hover:bg-surface ${
+        variant === 'block' ? 'w-full justify-center' : 'shrink-0'}`}>
       <Icon size={16} aria-hidden="true" className="text-accent-text" />{copied ? t('buy.copied') : t('buy.copy')}
     </button>
   )

@@ -134,6 +134,28 @@ describe('BuySheet: paying', () => {
     expect(copyCode.textContent).toBe('Copy')
   })
 
+  it('small phones: the card number has its own line with a full-width button, the code a compact one', async () => {
+    vi.mocked(purchasesApi.overview).mockResolvedValue(overview([request()]))
+    renderSheet()
+    const card = await screen.findByTestId('buy-card')
+    const sheet = screen.getByRole('dialog', { name: 'How to pay' })
+    const [copyCard, copyCode] = within(sheet).getAllByRole('button', { name: 'Copy' })
+    expect(sheet.contains(card)).toBe(true)
+
+    // jsdom has no layout: the classes that make it fit are what can be checked
+    expect(card.className.split(' ')).toEqual(expect.arrayContaining(['whitespace-nowrap', 'text-[clamp(18px,6.2vw,24px)]']))
+    // number, holder, button: one under the other
+    expect(Array.from(card.parentElement!.children)).toEqual([card, screen.getByTestId('buy-holder'), copyCard])
+    expect(card.parentElement!.className.split(' ')).not.toContain('flex')
+    expect(copyCard.className.split(' ')).toEqual(expect.arrayContaining(['h-11', 'w-full', 'justify-center']))
+    expect(copyCode.className.split(' ')).toEqual(expect.arrayContaining(['h-11', 'shrink-0']))
+    expect(copyCode.className).not.toContain('w-full')
+    expect(screen.getByTestId('buy-code').className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'whitespace-nowrap']))
+
+    fireEvent.click(copyCard)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(CARD)) // the digits, without the spaces
+  })
+
   it('without clipboard access nothing claims to be copied', async () => {
     writeText.mockRejectedValue(new Error('denied'))
     vi.mocked(purchasesApi.overview).mockResolvedValue(overview([request()]))
