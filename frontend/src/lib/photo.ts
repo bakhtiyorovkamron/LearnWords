@@ -1,12 +1,12 @@
 // Photos are checked in the browser before anything is sent: a photo that cannot work is
 // rejected here, with no request — so it never costs the daily quota.
 
-// Phone photos are often bigger than the server accepts (5 MB) and bigger than the AI uses: such a
-// photo is shrunk first. The AI scales anything above ~1568 px on the long side down anyway, so a
-// larger photo only makes the upload slower, with nothing more for the AI to read.
+// Phone photos are often bigger than the server accepts (5 MB) and bigger than it uses: such a
+// photo is shrunk first. The server reads a big photo (a spread) in tiles of at most 1568 px each,
+// so up to 3200 px on the long side keeps small print legible; more only makes the upload slower.
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024
 const SHRINK_ABOVE = 4 * 1024 * 1024
-export const MAX_SIDE = 1568
+export const MAX_SIDE = 3200
 const JPEG_QUALITY = 0.85
 
 // Quality thresholds — deliberately conservative: a slightly soft but readable page must pass.
@@ -120,13 +120,18 @@ export function checkPhotoQuality(bitmap: { width: number; height: number } & Ca
   return assessPixels(bitmap.width, bitmap.height, ctx.getImageData(0, 0, w, h).data, w, h)
 }
 
+export interface PhotoSize { width: number; height: number }
+
+/** Whether the server will likely read the photo in parts: a spread, a landscape or a large page. */
+export const isReadInTiles = ({ width, height }: PhotoSize) => width / height >= 1.25 || Math.max(width, height) > 2000
+
 /**
  * The file ready to upload: checked (throws PhotoQualityError for a photo that cannot work) and,
  * when too big (over SHRINK_ABOVE bytes, or over MAX_SIDE on the long side), a JPEG scaled down to
  * MAX_SIDE. If the browser cannot decode the file the checks are skipped and the file goes as it
- * is — the server and the AI still judge it.
+ * is — the server and the AI still judge it. onSize is told the size of what goes out (when known).
  */
-export async function preparePhoto(file: Blob): Promise<Blob> {
+export async function preparePhoto(file: Blob, onSize?: (size: PhotoSize) => void): Promise<Blob> {
   let bitmap: ImageBitmap
   try {
     bitmap = await createImageBitmap(file)
@@ -137,8 +142,9 @@ export async function preparePhoto(file: Blob): Promise<Blob> {
     const quality = checkPhotoQuality(bitmap)
     if (quality !== 'ok') throw new PhotoQualityError(quality)
     const longSide = Math.max(bitmap.width, bitmap.height)
-    if (file.size <= SHRINK_ABOVE && longSide <= MAX_SIDE) return file
     const scale = Math.min(1, MAX_SIDE / longSide)
+    onSize?.({ width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) })
+    if (file.size <= SHRINK_ABOVE && longSide <= MAX_SIDE) return file
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(bitmap.width * scale)
     canvas.height = Math.round(bitmap.height * scale)

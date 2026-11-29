@@ -1,11 +1,16 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,10 +23,13 @@ type fakeReader struct {
 	words  []domain.PhotoWord
 	status string // "" = ok
 	err    error
+	mu     sync.Mutex // tiles are read concurrently
 	calls  int
 }
 
 func (f *fakeReader) ExtractPhotoWords(context.Context, []byte, string) (domain.PhotoReading, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	return domain.PhotoReading{Status: f.status, Words: f.words}, f.err
 }
@@ -151,8 +159,8 @@ func TestPhotoImport_RefusedInputIsNeverCharged(t *testing.T) {
 
 func TestPhotoImport_CapsTheList(t *testing.T) {
 	var many []domain.PhotoWord
-	for i := range 80 {
-		many = append(many, domain.PhotoWord{Word: strings.Repeat("a", i+1), Translation: "x"})
+	for i := range maxPhotoWords + 30 {
+		many = append(many, domain.PhotoWord{Word: fmt.Sprintf("w%d", i), Translation: "x"})
 	}
 	e := newPhotoEnv(many, nil)
 	res, err := e.svc.Import(context.Background(), e.user, pngBytes)
@@ -315,5 +323,127 @@ func TestPhotoImport_TooSlowIsRefundedAndKeepsItsError(t *testing.T) {
 	}
 	if e.used(t) != 0 {
 		t.Errorf("used %d: a timed-out call must not cost quota", e.used(t))
+	}
+}
+
+// tileScript answers each tile by its position on the page, found by the tile's own bytes.
+type tileScript struct {
+	tiles   [][]byte
+	answers []tileReading
+	mu      sync.Mutex
+	calls   int
+}
+
+func (r *tileScript) ExtractPhotoWords(_ context.Context, img []byte, mediaType string) (domain.PhotoReading, error) {
+	r.mu.Lock()
+	r.calls++
+	r.mu.Unlock()
+	for i, tile := range r.tiles {
+		if bytes.Equal(tile, img) && mediaType == "image/jpeg" {
+			// the later a tile in reading order, the sooner it answers: the merge must not care
+			time.Sleep(time.Duration(len(r.tiles)-i) * 5 * time.Millisecond)
+			return r.answers[i].reading, r.answers[i].err
+		}
+	}
+	return domain.PhotoReading{}, errors.New("not a tile of this page")
+}
+
+// spreadEnv is a spread (4 tiles) whose tiles answer as scripted.
+func spreadEnv(t *testing.T, answers ...tileReading) (photoEnv, *tileScript, []byte) {
+	t.Helper()
+	page := blank(2000, 1500)
+	for i, p := range []image.Point{{100, 100}, {100, 1300}, {1800, 100}, {1800, 1300}} {
+		// a mark of its own size in each quarter, so no two tiles are the same bytes
+		draw.Draw(page, image.Rect(p.X, p.Y, p.X+20*(i+1), p.Y+40), image.Black, image.Point{}, draw.Src)
+	}
+	img := jpegOf(t, page)
+	tiles, err := SplitPhoto(img)
+	if err != nil || len(tiles) != 4 {
+		t.Fatal(len(tiles), err)
+	}
+	e := newPhotoEnv(nil, nil)
+	ai := &tileScript{tiles: tiles, answers: answers}
+	e.svc = NewPhotoImportService(ai, fakeExists{}, e.feats)
+	return e, ai, img
+}
+
+func tileWords(words ...string) tileReading {
+	r := tileReading{reading: domain.PhotoReading{Status: domain.PhotoOK}}
+	for _, w := range words {
+		r.reading.Words = append(r.reading.Words, domain.PhotoWord{Word: w, WordType: "noun", Translation: "x"})
+	}
+	return r
+}
+
+func found(res *domain.PhotoImportResult) string {
+	var out []string
+	for _, w := range res.Words {
+		out = append(out, w.Word)
+	}
+	return strings.Join(out, "|")
+}
+
+func TestPhotoImport_Tiles_MergedInReadingOrderWithoutDuplicates_ChargedOnce(t *testing.T) {
+	e, ai, img := spreadEnv(t,
+		tileWords("der Strand, ¨-e", "Meer"),
+		tileWords("Strand", "die  Insel, -n"),
+		tileWords("MEER", "Insel", "Zimmer, -"),
+		tileWords("Berg, =e", "das Zimmer", "Berg"),
+	)
+	res, err := e.svc.Import(context.Background(), e.user, img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "der Strand, ¨-e|Meer|die Insel, -n|Zimmer, -|Berg, =e"; found(res) != want {
+		t.Errorf("words %q, want %q", found(res), want)
+	}
+	if res.Partial || res.Tiles != 4 || ai.calls != 4 {
+		t.Errorf("partial %v, tiles %d, calls %d", res.Partial, res.Tiles, ai.calls)
+	}
+	if e.used(t) != 1 || res.Remaining == nil || *res.Remaining != defaultPhotoLimit-1 {
+		t.Errorf("one photo = one unit however many tiles: used %d", e.used(t))
+	}
+}
+
+func TestPhotoImport_Tiles_SomeFailing_IsPartial(t *testing.T) {
+	for name, lost := range map[string]tileReading{
+		"call failed": {err: errors.New("boom")},
+		"too slow":    {err: domain.ErrPhotoTooSlow},
+		"unreadable":  {reading: domain.PhotoReading{Status: domain.PhotoUnreadable}},
+	} {
+		e, _, img := spreadEnv(t, tileWords("Hund"), lost, tileWords("Katze"), tileWords("Maus"))
+		res, err := e.svc.Import(context.Background(), e.user, img)
+		if err != nil || !res.Partial || found(res) != "Hund|Katze|Maus" || e.used(t) != 1 {
+			t.Errorf("%s: %+v %v, used %d", name, res, err, e.used(t))
+		}
+	}
+	// a part without study material (a picture) loses nothing
+	notDoc := tileReading{reading: domain.PhotoReading{Status: domain.PhotoNotDocument}}
+	e, _, img := spreadEnv(t, tileWords("Hund"), notDoc, notDoc, notDoc)
+	if res, err := e.svc.Import(context.Background(), e.user, img); err != nil || res.Partial || found(res) != "Hund" {
+		t.Errorf("not_document beside words: %+v %v", res, err)
+	}
+}
+
+func TestPhotoImport_Tiles_NoneRead_ErrorAndRefund(t *testing.T) {
+	boom := tileReading{err: errors.New("boom")}
+	slow := tileReading{err: domain.ErrPhotoTooSlow}
+	notDoc := tileReading{reading: domain.PhotoReading{Status: domain.PhotoNotDocument}}
+	unreadable := tileReading{reading: domain.PhotoReading{Status: domain.PhotoUnreadable}}
+	for name, c := range map[string]struct {
+		answers []tileReading
+		want    error
+	}{
+		"all failed":              {[]tileReading{boom, boom, boom, boom}, domain.ErrUpstream},
+		"one of them too slow":    {[]tileReading{boom, slow, boom, boom}, domain.ErrPhotoTooSlow},
+		"failed and not_document": {[]tileReading{boom, notDoc, notDoc, notDoc}, domain.ErrUpstream},
+		"unreadable":              {[]tileReading{notDoc, unreadable, notDoc, notDoc}, domain.ErrPhotoUnreadable},
+		"no study material":       {[]tileReading{notDoc, notDoc, notDoc, notDoc}, domain.ErrPhotoNotDocument},
+	} {
+		e, _, img := spreadEnv(t, c.answers...)
+		res, err := e.svc.Import(context.Background(), e.user, img)
+		if res != nil || !errors.Is(err, c.want) || e.used(t) != 0 {
+			t.Errorf("%s: %+v, %v (want %v), used %d", name, res, err, c.want, e.used(t))
+		}
 	}
 }

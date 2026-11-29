@@ -208,7 +208,8 @@ export interface PhotoWord {
   already_added: boolean
 }
 /** remaining: free photos left today (null = unlimited); credits: bought photos left. */
-export interface PhotoImportResult { words: PhotoWord[]; remaining: number | null; credits: number }
+// partial: some parts of a big photo could not be read; tiles: how many parts it was read in.
+export interface PhotoImportResult { words: PhotoWord[]; remaining: number | null; credits: number; partial?: boolean; tiles?: number }
 
 export const photoApi = {
   // Vision AI call → generous timeout. It covers the upload too, and stays above the server's own

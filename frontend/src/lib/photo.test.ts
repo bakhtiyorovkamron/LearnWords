@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { analysisSize, assessPixels, checkPhotoQuality, MAX_SIDE, preparePhoto, PhotoQualityError } from './photo'
+import { analysisSize, assessPixels, checkPhotoQuality, isReadInTiles, MAX_SIDE, preparePhoto, PhotoQualityError } from './photo'
 
 // Synthetic thumbnails (RGBA), 128×120 (tall enough for the blur check).
 const W = 128, H = 120
@@ -153,34 +153,44 @@ describe('checkPhotoQuality / preparePhoto', () => {
     expect(await preparePhoto(file)).toBe(file)
   })
 
-  it('the long side is capped at 1568 px: what the AI uses at most', () => {
-    expect(MAX_SIDE).toBe(1568)
+  it('the long side is capped at 3200 px: the server cuts it into tiles', () => {
+    expect(MAX_SIDE).toBe(3200)
   })
 
-  it('a file over 4 MB is shrunk to 1568 px on the long side, as a JPEG at quality 0.85', async () => {
+  it('a spread, a landscape or a large page is read in tiles', () => {
+    expect(isReadInTiles({ width: 3200, height: 2400 })).toBe(true)
+    expect(isReadInTiles({ width: 1250, height: 1000 })).toBe(true)
+    expect(isReadInTiles({ width: 1500, height: 2001 })).toBe(true)
+    expect(isReadInTiles({ width: 1500, height: 2000 })).toBe(false)
+    expect(isReadInTiles({ width: 1200, height: 1000 })).toBe(false)
+  })
+
+  it('a file over 4 MB is shrunk to 3200 px on the long side, as a JPEG at quality 0.85', async () => {
     const canvases = stubCanvas(page4x3())
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(4000, 3000)))
     const file = new Blob([new Uint8Array(4 * 1024 * 1024 + 1)], { type: 'image/jpeg' })
-    const out = await preparePhoto(file)
+    const onSize = vi.fn()
+    const out = await preparePhoto(file, onSize)
     const shrunk = canvases[1]
-    expect([shrunk.width, shrunk.height]).toEqual([1568, 1176])
+    expect([shrunk.width, shrunk.height]).toEqual([3200, 2400])
+    expect(onSize).toHaveBeenCalledWith({ width: 3200, height: 2400 })
     expect(shrunk.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/jpeg', 0.85)
     expect(out).not.toBe(file)
     expect(out.type).toBe('image/jpeg')
   })
 
-  it('a small file that is over 1568 px on the long side is shrunk too', async () => {
+  it('a small file that is over 3200 px on the long side is shrunk too', async () => {
     const canvases = stubCanvas(page4x3())
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(2000, 1500)))
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(4000, 3000)))
     const file = new Blob(['x'.repeat(1000)], { type: 'image/png' })
     const out = await preparePhoto(file)
-    expect([canvases[1].width, canvases[1].height]).toEqual([1568, 1176])
+    expect([canvases[1].width, canvases[1].height]).toEqual([3200, 2400])
     expect(out.type).toBe('image/jpeg')
   })
 
-  it('a small file at exactly 1568 px goes as it is', async () => {
+  it('a small file at exactly 3200 px goes as it is', async () => {
     const canvases = stubCanvas(page4x3())
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(1568, 1176)))
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(3200, 2400)))
     const file = new Blob(['x'])
     expect(await preparePhoto(file)).toBe(file)
     expect(canvases).toHaveLength(1) // only the quality check's copy
@@ -188,7 +198,7 @@ describe('checkPhotoQuality / preparePhoto', () => {
 
   it('the shrunk JPEG is used only when it is smaller than the original', async () => {
     stubCanvas(page4x3())
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(2000, 1500)))
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap(4000, 3000)))
     const file = new Blob(['x']) // 1 byte: the 4-byte "JPEG" is bigger
     expect(await preparePhoto(file)).toBe(file)
   })

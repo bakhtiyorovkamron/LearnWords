@@ -271,6 +271,41 @@ describe('PhotoImport: folder', () => {
   })
 })
 
+describe('PhotoImport: big photos', () => {
+  const WARNING = 'Part of the photo couldn’t be read — check the list or photograph the pages one at a time.'
+
+  it('partial: a warning above the list', async () => {
+    vi.mocked(photoApi.import).mockResolvedValue({ words, remaining: 3, credits: 0, partial: true, tiles: 4 })
+    renderIt()
+    await pick(png())
+    const warning = await screen.findByRole('status')
+    expect(warning.textContent).toBe(WARNING)
+    expect(warning.compareDocumentPosition(screen.getByText('Words found: 3')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('a complete answer has no warning', async () => {
+    vi.mocked(photoApi.import).mockResolvedValue({ words, remaining: 3, credits: 0, partial: false, tiles: 4 })
+    renderIt()
+    await pick(png())
+    await screen.findByText('Words found: 3')
+    expect(screen.queryByText(WARNING)).toBeNull()
+  })
+
+  it.each([
+    [3200, 2400, 'Reading the spread part by part…'],
+    [900, 1200, 'Reading the photo…'],
+  ])('while a %i×%i photo is read: "%s"', async (width, height, text) => {
+    vi.mocked(photoLib.preparePhoto).mockImplementationOnce(async (file, onSize) => {
+      onSize?.({ width, height })
+      return file
+    })
+    vi.mocked(photoApi.import).mockReturnValue(new Promise(() => undefined))
+    renderIt()
+    await pick(png())
+    expect(await screen.findByRole('button', { name: text })).toBeTruthy()
+  })
+})
+
 describe('PhotoImport: rejected photos', () => {
   const NOT_CHARGED = 'Your daily limit was not used.'
 
@@ -330,7 +365,7 @@ describe('PhotoImport: a photo handed off from the Home page', () => {
     handOffPhoto(file)
     renderIt()
     await waitFor(() => expect(photoApi.import).toHaveBeenCalledTimes(1))
-    expect(photoLib.preparePhoto).toHaveBeenCalledWith(file)
+    expect(photoLib.preparePhoto).toHaveBeenCalledWith(file, expect.any(Function))
     expect(await screen.findByText('Words found: 3')).toBeTruthy()
     expect(takeHandedOffPhoto()).toBeNull() // the slot is empty now
   })

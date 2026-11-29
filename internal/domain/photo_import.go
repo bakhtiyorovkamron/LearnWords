@@ -24,6 +24,9 @@ type PhotoImportResult struct {
 	Words     []PhotoWord `json:"words"`
 	Remaining *int        `json:"remaining"`
 	Credits   int         `json:"credits"`
+	// Partial: some of the photo's tiles could not be read, so words may be missing.
+	Partial bool `json:"partial"`
+	Tiles   int  `json:"tiles"` // how many parts the photo was read in
 }
 
 // Full returns the stored spelling of w: the article joins nouns only.

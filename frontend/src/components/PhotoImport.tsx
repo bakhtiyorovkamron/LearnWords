@@ -8,7 +8,7 @@ import { apiErrorInfo, errorMessage, isFeatureError, isTelegramRequired } from '
 import { ARTICLE_COLOR, splitArticle } from '../lib/article'
 import { useLearningLang } from '../lib/learningLang'
 import { useFeatures } from '../lib/features'
-import { PhotoQualityError, isPhotoType, preparePhoto } from '../lib/photo'
+import { PhotoQualityError, isPhotoType, isReadInTiles, preparePhoto } from '../lib/photo'
 import { takeHandedOffPhoto } from '../lib/photoHandoff'
 import { formatUZS } from '../lib/money'
 import { pendingRequest, purchaseErrorText, useCreatePurchase, usePurchaseOverview } from '../lib/purchases'
@@ -155,8 +155,9 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
   const [existingId, setExistingId] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
 
+  const [inTiles, setInTiles] = useState(false) // the photo being read is a big one
   const read = useMutation({
-    mutationFn: async (file: File) => photoApi.import(await preparePhoto(file)),
+    mutationFn: async (file: File) => photoApi.import(await preparePhoto(file, (size) => setInTiles(isReadInTiles(size)))),
     onSuccess: (r) => {
       setResult(r)
       setSaved(new Set())
@@ -258,6 +259,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
     if (!isPhotoType(file.type)) return setLocalError(t('photo.notImage'))
     read.reset()
     add.reset()
+    setInTiles(false)
     read.mutate(file)
   }
 
@@ -304,7 +306,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className="btn-primary" disabled={read.isPending || add.isPending || exhausted || disabled}
               onClick={() => input.current?.click()}>
-              {read.isPending ? t('photo.reading') : (
+              {read.isPending ? t(inTiles ? 'photo.readingTiles' : 'photo.reading') : (
                 <><Camera size={18} aria-hidden="true" />{result ? t('photo.another') : t('photo.choose')}</>
               )}
             </button>
@@ -348,6 +350,12 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
       {buying && <BuySheet mode={buying.mode} startRequest={buying.request} limit={limit} onClose={() => setBuying(null)} />}
 
       {read.isPending && <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />}
+
+      {result?.partial && (
+        <p role="status" className="flex items-start gap-2 rounded-[14px] border border-streak/35 bg-streak/10 px-3.5 py-3 text-sm text-fg">
+          <CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-streak" />{t('photo.partial')}
+        </p>
+      )}
 
       {result && (result.words.length === 0 ? (
         <p className="text-muted">{t('photo.noWords')}</p>

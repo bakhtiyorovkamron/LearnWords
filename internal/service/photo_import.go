@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"learnwords/internal/domain"
 )
@@ -16,8 +19,8 @@ import (
 // MaxPhotoBytes is the largest image accepted (the AI's own limit for an image is 5 MB).
 const MaxPhotoBytes = 5 << 20
 
-// maxPhotoWords: the answer is cut to this many words.
-const maxPhotoWords = 50
+// maxPhotoWords: the merged answer is cut to this many words (maxPhotoTiles full tiles of 60).
+const maxPhotoWords = 240
 
 // PhotoReader reads the vocabulary off an image. The learning and translation languages come from ctx.
 type PhotoReader interface {
@@ -42,10 +45,11 @@ func NewPhotoImportService(ai PhotoReader, words WordExistence, quota PhotoQuota
 
 var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
 
-// Import reads the words off a photo. One photo = one unit of the user's photo_import quota (a free
-// daily unit, or a purchased credit once those are used up), taken just before the AI call and
-// given back to the same source if that call fails. Everything that can be refused
-// without the AI (bad image, no API key, feature off, limit reached) happens before any AI cost.
+// Import reads the words off a photo, a big one in tiles read in parallel. One photo = one unit of
+// the user's photo_import quota (a free daily unit, or a purchased credit once those are used up),
+// however many tiles; it is taken just before the AI calls and given back to the same source if no
+// tile could be read. Everything that can be refused without the AI (bad image, no API key, feature
+// off, limit reached) happens before any AI cost.
 func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image []byte) (*domain.PhotoImportResult, error) {
 	if len(image) == 0 {
 		return nil, fmt.Errorf("%w: image is empty", domain.ErrValidation)
@@ -65,32 +69,99 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 	if err != nil {
 		return nil, err
 	}
-	reading, err := s.ai.ExtractPhotoWords(ctx, image, mediaType)
+	start := time.Now()
+	tiles, err := SplitPhoto(image)
 	if err != nil {
-		// Also when ctx was cancelled (the client went away): refund does not use the cancelled ctx.
-		s.refund(ctx, userID, spent)
-		if errors.Is(err, domain.ErrPhotoTooSlow) {
-			return nil, err // already an upstream error, with its own message for the client
-		}
-		return nil, fmt.Errorf("%w: %v", domain.ErrUpstream, err)
+		// A GIF, or something we cannot decode: the AI gets the file as it is.
+		slog.WarnContext(ctx, "photo import: not split", "user_id", userID, "err", err)
+		tiles = [][]byte{image}
+	} else {
+		mediaType = "image/jpeg"
 	}
-	// A photo the AI cannot use is rejected like a failed call: the unit is given back.
-	switch reading.Status {
-	case domain.PhotoNotDocument:
-		s.refund(ctx, userID, spent)
-		return nil, domain.ErrPhotoNotDocument
-	case domain.PhotoUnreadable:
-		s.refund(ctx, userID, spent)
-		return nil, domain.ErrPhotoUnreadable
-	}
-	found := reading.Words
 
-	words, err := s.clean(ctx, userID, found)
+	read := s.readTiles(ctx, tiles, mediaType)
+	found, perTile, partial, err := mergeTiles(read)
+	if ctx.Err() != nil { // the client went away: nobody gets the words, so nothing is charged
+		err = fmt.Errorf("%w: %v", domain.ErrUpstream, ctx.Err())
+	}
+	var words []domain.PhotoWord
+	if err != nil {
+		// refund does not use the (possibly cancelled) ctx.
+		s.refund(ctx, userID, spent)
+	} else {
+		words, err = s.clean(ctx, userID, found)
+	}
+	// Counts only: never the image or the words.
+	slog.InfoContext(ctx, "photo-import", "user_id", userID, "tiles", len(tiles), "words_per_tile", perTile,
+		"merged", len(words), "partial", partial, "ok", err == nil, "took_ms", time.Since(start).Milliseconds())
 	if err != nil {
 		return nil, err
 	}
-	slog.InfoContext(ctx, "photo-import", "user_id", userID, "found", len(found), "words", len(words))
-	return &domain.PhotoImportResult{Words: words, Remaining: spent.DailyRemaining, Credits: spent.Credits}, nil
+	return &domain.PhotoImportResult{
+		Words: words, Remaining: spent.DailyRemaining, Credits: spent.Credits,
+		Partial: partial, Tiles: len(tiles),
+	}, nil
+}
+
+// tileReading is the AI's answer for one tile.
+type tileReading struct {
+	reading domain.PhotoReading
+	err     error
+}
+
+// readTiles reads every tile at once (each call has its own time limit); one failing does not
+// stop the others. The answers keep the tiles' order.
+func (s *PhotoImportService) readTiles(ctx context.Context, tiles [][]byte, mediaType string) []tileReading {
+	out := make([]tileReading, len(tiles))
+	var g errgroup.Group
+	g.SetLimit(maxPhotoTiles)
+	for i, tile := range tiles {
+		g.Go(func() error {
+			out[i].reading, out[i].err = s.ai.ExtractPhotoWords(ctx, tile, mediaType)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	return out
+}
+
+// mergeTiles joins the words of the tiles that could be read, in reading order. partial: some of
+// the photo was lost (a failed call or an unreadable tile; a tile with no study material is not a
+// loss). When no tile could be read it returns why: a failed call before the AI's own verdicts.
+func mergeTiles(read []tileReading) (words []domain.PhotoWord, perTile []int, partial bool, err error) {
+	var failed error
+	ok, unreadable := 0, 0
+	for _, r := range read {
+		n := 0
+		switch {
+		case r.err != nil:
+			if failed == nil || errors.Is(r.err, domain.ErrPhotoTooSlow) {
+				failed = r.err
+			}
+			partial = true
+		case r.reading.Status == domain.PhotoUnreadable:
+			unreadable++
+			partial = true
+		case r.reading.Status == domain.PhotoNotDocument:
+		default:
+			ok++
+			n = len(r.reading.Words)
+			words = append(words, r.reading.Words...)
+		}
+		perTile = append(perTile, n)
+	}
+	switch {
+	case ok > 0:
+		return words, perTile, partial, nil
+	case errors.Is(failed, domain.ErrPhotoTooSlow):
+		return nil, perTile, false, failed // already an upstream error, with its own message for the client
+	case failed != nil:
+		return nil, perTile, false, fmt.Errorf("%w: %v", domain.ErrUpstream, failed)
+	case unreadable > 0:
+		return nil, perTile, false, domain.ErrPhotoUnreadable
+	default:
+		return nil, perTile, false, domain.ErrPhotoNotDocument
+	}
 }
 
 // refund gives the photo's unit back to where it came from (also when the request was cancelled).
@@ -98,6 +169,22 @@ func (s *PhotoImportService) refund(ctx context.Context, userID uuid.UUID, spent
 	if err := s.quota.Refund(context.WithoutCancel(ctx), userID, domain.FeaturePhotoImport, spent); err != nil {
 		slog.ErrorContext(ctx, "photo import: refund failed", "user_id", userID, "err", err)
 	}
+}
+
+// pluralNote is a dictionary's plural ending after the word: ", -e", ", -n", ", =e", ", ¨-er".
+var pluralNote = regexp.MustCompile(`\s*,\s*[-–=~"¨⸚\x{0308}]+[a-zäöüß()]*$`)
+
+// wordKey is what makes two entries the same word: the German word in lower case without its
+// article and plural note, spaces collapsed.
+func wordKey(word string) string {
+	key := strings.ToLower(strings.Join(strings.Fields(word), " "))
+	for _, article := range []string{"der ", "die ", "das "} {
+		if rest, ok := strings.CutPrefix(key, article); ok {
+			key = rest
+			break
+		}
+	}
+	return pluralNote.ReplaceAllString(key, "")
 }
 
 // clean trims the AI's list: drops entries without a word or translation and duplicates, caps the
@@ -119,7 +206,7 @@ func (s *PhotoImportService) clean(ctx context.Context, userID uuid.UUID, found 
 			continue
 		}
 		w.FullWord = w.Full()
-		key := strings.ToLower(w.FullWord)
+		key := wordKey(w.Word)
 		if seen[key] {
 			continue
 		}
