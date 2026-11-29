@@ -21,6 +21,9 @@ type memBroadcasts struct {
 	next    int64
 	blocked map[uuid.UUID]bool
 	auto    []string // "<kind> <user>" of every automatic message sent
+	// onCreate: the recipients CreateBroadcast stores together with the broadcast, so a running
+	// worker never sees one without them.
+	onCreate []domain.BroadcastRecipient
 }
 
 type memRecipient struct {
@@ -55,6 +58,9 @@ func (m *memBroadcasts) CreateBroadcast(_ context.Context, p domain.BroadcastPar
 	m.next++
 	b := &domain.TelegramBroadcast{ID: m.next, Kind: "manual", Target: p.Target, Text: p.Text, Button: p.Button, Status: domain.BroadcastQueued}
 	m.bs[b.ID] = b
+	for _, r := range m.onCreate {
+		m.recs[b.ID] = append(m.recs[b.ID], &memRecipient{BroadcastRecipient: r, status: domain.RecipientPending})
+	}
 	return *b, 0, nil
 }
 
@@ -361,6 +367,7 @@ func TestBroadcast_StartInterruptsWhatARestartCutOff(t *testing.T) {
 
 func TestBroadcast_WorkerSendsWhatCreateQueued(t *testing.T) {
 	f := newBroadcastFixture()
+	f.repo.onCreate = []domain.BroadcastRecipient{rec(9, "ru")}
 	ctx, stop := context.WithCancel(context.Background())
 	if err := f.svc.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -369,10 +376,6 @@ func TestBroadcast_WorkerSendsWhatCreateQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.repo.mu.Lock()
-	f.repo.recs[b.ID] = []*memRecipient{{BroadcastRecipient: rec(9, "ru"), status: domain.RecipientPending}}
-	f.repo.mu.Unlock()
-	f.svc.wake <- struct{}{}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && f.repo.snapshot(b.ID).Status != domain.BroadcastDone {
 		time.Sleep(10 * time.Millisecond)

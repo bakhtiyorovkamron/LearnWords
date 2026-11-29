@@ -576,6 +576,8 @@ func TestSupport_NeverLogsMessages(t *testing.T) {
 	if !strings.Contains(out, "telegram notification failed") || !strings.Contains(out, "push failed") {
 		t.Fatalf("expected the notification failures in the log: %q", out)
 	}
+	// the random user ids are logged and may hold "8600" by chance
+	out = strings.NewReplacer(e.user.String(), "<user>", e.admin.String(), "<admin>").Replace(out)
 	for _, s := range []string{secret, "8600", "1234 5678", "карта"} {
 		if strings.Contains(out, s) {
 			t.Errorf("the log contains %q", s)
