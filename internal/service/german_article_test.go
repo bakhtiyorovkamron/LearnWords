@@ -136,15 +136,8 @@ func TestSearchAdd_ADoubledArticleIsSavedOnce(t *testing.T) {
 		"das Glück":                "das Glück",
 		"der die das":              "der die das",
 	} {
-		card, source := add(t, word)
-		// Saved exactly as the word with one article is (a "/" is the card's own business:
-		// SplitVariants).
-		wantCard, _ := add(t, want)
-		if source != want || card != wantCard {
-			t.Errorf("%q saved as card %q, context %q; want %q, %q", word, card, source, wantCard, want)
+		if card, source := add(t, word); card != want || source != want {
+			t.Errorf("%q saved as card %q, context %q; want %q", word, card, source, want)
 		}
-	}
-	if card, _ := add(t, "das das Glück"); card != "das Glück" {
-		t.Errorf("card %q", card)
 	}
 }

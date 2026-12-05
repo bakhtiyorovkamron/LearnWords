@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { LEARNING_LANGS } from '../api/endpoints'
+import { spokenForm } from './variants'
 
 // The only place that talks to the browser's speech synthesis.
 
@@ -56,12 +57,12 @@ function pickVoice(voices: SpeechSynthesisVoice[], locale: string): SpeechSynthe
   return voices.find((v) => norm(v.lang) === want) ?? voices.find((v) => norm(v.lang).startsWith(want.split('-')[0]))
 }
 
-/** Reads the word aloud in the language's locale. "A / B" is read as "A". Cuts off what was playing. */
+/** Reads the word aloud in the language's locale. "A / B" is read as "A", "der/die Bekannte" as "der Bekannte". Cuts off what was playing. */
 export function speak(text: string, lang: string): void {
   const s = synth()
   const locale = localeOf(lang)
   if (!s || !locale) return
-  const first = text.split('/')[0].trim()
+  const first = spokenForm(text)
   if (!first) return
   s.cancel?.()
   const u = new SpeechSynthesisUtterance(first)

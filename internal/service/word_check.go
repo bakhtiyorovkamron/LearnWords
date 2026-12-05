@@ -183,8 +183,12 @@ func caseVariants(text string) []string {
 }
 
 // isCheckable: words the admin job sends to the check — not "der Samstag / der Sonnabend"
-// variants and nothing longer than a check accepts.
+// variants, not a noun of two genders ("der/die Bekannte": the check knows one article only and
+// would "correct" it), and nothing longer than a check accepts.
 func isCheckable(word string) bool {
 	word = domain.CollapseSpaces(word)
+	if f := strings.Fields(word); len(f) > 0 && strings.Contains(f[0], "/") && isArticle(f[0]) {
+		return false
+	}
 	return word != "" && !strings.Contains(word, " / ") && len([]rune(word)) <= maxCheckTextLen
 }

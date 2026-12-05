@@ -38,6 +38,12 @@ describe('speak', () => {
     expect(spoken(api).text).toBe('der Samstag')
   })
 
+  it('reads a noun of two genders with its first article', () => {
+    const api = stubSynth()
+    speak('der/die Bekannte', 'de')
+    expect(spoken(api).text).toBe('der Bekannte')
+  })
+
   it('cancels what is playing first', () => {
     const api = stubSynth()
     speak('Haus', 'de')

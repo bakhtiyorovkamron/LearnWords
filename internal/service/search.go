@@ -160,6 +160,8 @@ func (s *SearchService) Add(ctx context.Context, userID uuid.UUID, in AddInput) 
 	})
 }
 
+// isArticle says whether s is an article, or German articles joined by "/" ("der/die Bekannte",
+// a noun of two genders).
 func isArticle(s string) bool {
 	switch strings.ToLower(s) {
 	case "der", "die", "das", // de
@@ -167,7 +169,16 @@ func isArticle(s string) bool {
 		"a", "an", "the", "to": // en ("to go")
 		return true
 	}
-	return false
+	parts := strings.Split(s, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, p := range parts {
+		if !isGermanArticle(p) {
+			return false
+		}
+	}
+	return true
 }
 
 // gapExample replaces the word (without article, case-insensitive) in the sentence with "___" and

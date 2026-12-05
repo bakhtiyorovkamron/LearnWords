@@ -88,12 +88,10 @@ func (s *ContextService) Create(ctx context.Context, userID uuid.UUID, in Create
 	c.SourceText = text
 	c.Meaning = meaning
 
-	// "der Samstag / der Sonnabend": one word with equivalent spellings → one card that keeps both.
-	word := text
+	// "der Samstag / der Sonnabend": one word with equivalent spellings → one card that keeps both;
+	// "der/die Bekannte" is one noun of two genders.
+	word := CardWord(text)
 	variants := SplitVariants(text)
-	if variants != nil {
-		word = strings.Join(variants, " / ")
-	}
 
 	card := domain.WordCard{
 		ID: uuid.New(), ContextID: c.ID, UserID: userID,

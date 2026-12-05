@@ -1,4 +1,5 @@
 import type { DueCard, WordCard } from '../api/types'
+import { firstVariant, variants } from './variants'
 
 // Question formats in the daily training.
 export type QuizFormat =
@@ -26,14 +27,7 @@ export function shuffle<T>(arr: T[]): T[] {
   return a
 }
 
-// "der Samstag / der Sonnabend" → ["der Samstag", "der Sonnabend"]
-export function variants(word: string): string[] {
-  return word.split('/').map((v) => v.trim()).filter(Boolean)
-}
-
-export function firstVariant(word: string): string {
-  return variants(word)[0] ?? word
-}
+export { firstVariant, variants } from './variants'
 
 /** Training direction: what is shown (DE word or RU translation). "mixed" picks per word. */
 export type Direction = 'de_ru' | 'ru_de' | 'mixed'
@@ -126,10 +120,20 @@ function normalize(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.,!?;:"„“]/g, '')
 }
 
+// German articles joined by "/": a noun of two genders ("der/die bekannte").
+const ARTICLE_CHAIN = /^(der|die|das)(\/(der|die|das))+$/
+
 function splitArticle(s: string): { article: string | null; noun: string } {
   const [first, ...rest] = s.split(' ')
-  if (rest.length && ARTICLES.includes(first)) return { article: first, noun: rest.join(' ') }
+  if (rest.length && (ARTICLES.includes(first) || ARTICLE_CHAIN.test(first))) return { article: first, noun: rest.join(' ') }
   return { article: null, noun: s }
+}
+
+/** Whether a typed article is one the expected word takes: "der" or "die" (or "die/der") for "der/die". */
+function articleFits(typed: string | null, expected: string | null): boolean {
+  if (!typed || !expected) return false
+  const allowed = expected.split('/')
+  return typed.split('/').every((a) => allowed.includes(a))
 }
 
 export function levenshtein(a: string, b: string): number {
@@ -166,11 +170,13 @@ export function checkTyped(input: string, word: string): Verdict {
     } else {
       const e = splitArticle(expected)
       const t = splitArticle(typed)
-      if (e.article && t.noun === e.noun) {
+      if (t.noun === e.noun && articleFits(t.article, e.article)) {
+        verdict = 'correct' // one of the articles of a noun of two genders ("der Bekannte" for "der/die Bekannte")
+      } else if (e.article && t.noun === e.noun) {
         verdict = 'almost_article'
       } else if (!e.article && t.article && t.noun === e.noun) {
         verdict = 'correct' // user added an article the word doesn't have in our data
-      } else if (e.noun.length > 3 && levenshtein(t.noun, e.noun) <= 1 && (!e.article || t.article === e.article)) {
+      } else if (e.noun.length > 3 && levenshtein(t.noun, e.noun) <= 1 && (!e.article || articleFits(t.article, e.article))) {
         verdict = 'almost_typo'
       }
     }

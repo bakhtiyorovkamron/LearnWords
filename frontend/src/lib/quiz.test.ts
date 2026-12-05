@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DueCard, WordCard } from '../api/types'
-import { availableFormats, buildOptions, buildQueue, pickDistractors, type QuizFormat, type QuizItem } from './quiz'
+import { availableFormats, buildOptions, buildQueue, checkTyped, pickDistractors, type QuizFormat, type QuizItem } from './quiz'
 
 const w = (n: number, lang: string | null | undefined, over: Partial<WordCard> = {}): WordCard => ({
   id: `c${n}`, context_id: 'x', word: `Wort${n}`, translation: `перевод${n}`, transcription: '', language: 'de',
@@ -108,5 +108,31 @@ describe('availableFormats: an empty translation', () => {
     const r = pickDistractors(item(w(1, 'ru'), 'de_ru'), pool)
     expect(r.cards.map((c) => c.id)).toEqual(['c4'])
     expect(r.lacking).toBe(true)
+  })
+})
+
+describe('checkTyped', () => {
+  it.each([
+    ['der Hund', 'der Hund', 'correct'],
+    ['Der  Hund.', 'der Hund', 'correct'],
+    ['die Hund', 'der Hund', 'almost_article'],
+    ['Hund', 'der Hund', 'almost_article'],
+    ['der Hunt', 'der Hund', 'almost_typo'],
+    ['die Katze', 'der Hund', 'wrong'],
+    ['der Sonnabend', 'der Samstag / der Sonnabend', 'correct'],
+  ])('%s for %s is %s', (typed, word, want) => {
+    expect(checkTyped(typed, word)).toBe(want)
+  })
+
+  // A noun of two genders takes either article; stored before the fix it read "der / die Bekannte".
+  it.each(['der/die Bekannte', 'der / die Bekannte'])('a noun of two genders (%s)', (word) => {
+    expect(checkTyped('der Bekannte', word)).toBe('correct')
+    expect(checkTyped('die Bekannte', word)).toBe('correct')
+    expect(checkTyped('der/die Bekannte', word)).toBe('correct')
+    expect(checkTyped('die/der Bekannte', word)).toBe('correct')
+    expect(checkTyped('das Bekannte', word)).toBe('almost_article')
+    expect(checkTyped('Bekannte', word)).toBe('almost_article')
+    expect(checkTyped('die Bekante', word)).toBe('almost_typo')
+    expect(checkTyped('der', word)).toBe('wrong') // the article alone is no answer
   })
 })
