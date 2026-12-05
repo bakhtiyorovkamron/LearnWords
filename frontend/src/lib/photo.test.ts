@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { analysisSize, assessPixels, checkPhotoQuality, isReadInTiles, MAX_SIDE, preparePhoto, PhotoQualityError } from './photo'
+import { analysisSize, assessPixels, checkPhotoQuality, isReadInTiles, MAX_SIDE, percentiles, preparePhoto, PhotoQualityError } from './photo'
 
 // Synthetic thumbnails (RGBA), 128×120 (tall enough for the blur check).
 const W = 128, H = 120
@@ -22,6 +22,19 @@ const textLike = image((x, y) => ((Math.floor(x / 2) + Math.floor(y / 3)) % 3 ==
 const softPage = image((x) => 190 + Math.round(20 * Math.sin(x / 20)))
 // A dark-theme screenshot: white "text" bars on black, 1 pixel in 8 lit — mean 30, p95 240.
 const darkMode = image((x, y) => ((Math.floor(x / 2) + Math.floor(y / 3)) % 8 === 0 ? 240 : 0))
+// A real dark-theme screenshot: the light text is only 4% of it. 95% background ~30, 1% dim UI
+// lines 45, 4% text 200, spread evenly. p5 28, p95 45, p99 200: p95 alone calls it too dark.
+const darkScreenshot = image((x, y) => {
+  const r = ((y * W + x) * 37) % 100
+  return r < 95 ? 28 + (r % 5) : r === 95 ? 45 : 200
+})
+// A page photographed in a dark room: noisy, every pixel between 30 and 60 (p5 36, p99 57).
+function darkRoom(): Uint8ClampedArray {
+  let seed = 7
+  const noise = () => (seed = (seed * 16807) % 2147483647) % 11 - 5 // -5..5
+  return image(() => 45 + noise() + noise() + noise())
+}
+const grayOf = (rgba: Uint8ClampedArray) => Float32Array.from({ length: rgba.length / 4 }, (_, i) => rgba[i * 4])
 
 describe('assessPixels', () => {
   it('too small only when the long side is under 400 px or the short side under 60 px', () => {
@@ -74,6 +87,28 @@ describe('assessPixels', () => {
 
   it('a dark-theme screenshot passes: low mean, but bright sharp text', () => {
     expect(assessPixels(1200, 900, darkMode, W, H)).toBe('ok')
+  })
+
+  it('a dark-theme screenshot with only 4% light text passes: p95 is dark, p99 sees the text', () => {
+    const { p5, p95, p99 } = percentiles(grayOf(darkScreenshot))
+    expect([p5, p95, p99]).toEqual([28, 45, 200]) // the old rule (p95 < 90, p95 - p5 < 25) rejected it
+    expect(assessPixels(1200, 900, darkScreenshot, W, H)).toBe('ok')
+    expect(assessPixels(1170, 2532, darkScreenshot, W, H)).toBe('ok') // a phone screenshot's size
+  })
+
+  it('a page photographed in a dark room (everything 30–60) is still too dark', () => {
+    const room = darkRoom()
+    const { p5, p99 } = percentiles(grayOf(room))
+    expect(Math.min(...room.filter((_, i) => i % 4 === 0))).toBeGreaterThanOrEqual(30)
+    expect(Math.max(...room.filter((_, i) => i % 4 === 0))).toBeLessThanOrEqual(60)
+    expect(p99).toBeLessThan(90)
+    expect(p99 - p5).toBeLessThan(25)
+    expect(assessPixels(1200, 900, room, W, H)).toBe('too_dark')
+  })
+
+  it('percentiles: p1, p5, p95 and p99 of the grayscale copy', () => {
+    const ramp = Float32Array.from({ length: 1000 }, (_, i) => Math.floor(i / 4)) // 0..249, 4 pixels each
+    expect(percentiles(ramp)).toEqual({ p1: 2, p5: 12, p95: 237, p99: 247 })
   })
 
   it('a flat gray image without any detail is blurry', () => {

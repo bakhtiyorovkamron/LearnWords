@@ -14,10 +14,12 @@ const JPEG_QUALITY = 0.85
 // is big anyway, so only the long side and a bare minimum of the short one are checked.
 export const MIN_LONG_SIDE_PX = 400     // longer side: below it, there is too little of anything
 export const MIN_SHORT_SIDE_PX = 60     // shorter side: one line of text needs ~20 px of letter height, 60 leaves room
-// Too dark = nothing bright AND no contrast. Not the mean: a dark-theme screenshot has a low mean
-// but bright, sharp text. Both are 0-255, on the grayscale copy.
-export const MIN_BRIGHT_P95 = 90        // 95th percentile: below it, nothing in the image is bright
-export const MIN_CONTRAST = 25          // p95 - p5: below it, the image has no contrast
+// Too dark = no bright detail at all AND no contrast. Not the mean, and not p95: in a dark-theme
+// screenshot the light text is under 5% of the pixels, so the mean and even p95 stay dark
+// (measured: p5 25, p95 37, p99 189 — perfectly readable). p99 still sees the text, while a dark
+// photo of paper in a dark room stays dark up to p99. Both are 0-255, on the grayscale copy.
+export const MIN_BRIGHT_P99 = 90        // 99th percentile: below it, nothing in the image is bright
+export const MIN_CONTRAST = 25          // p99 - p5: below it, the image has no contrast
 export const MIN_LAPLACIAN_VARIANCE = 15 // sharpness of the grayscale copy
 export const ANALYSIS_WIDTH = 256       // preferred width of the grayscale copy
 export const ANALYSIS_MIN_SHORT = 64    // the copy's shorter side is at least this (thin strips stay readable)
@@ -61,8 +63,8 @@ function grayscale(rgba: ArrayLike<number>, count: number): Float32Array {
   return g
 }
 
-/** The 5th and 95th percentiles (0-255) of a grayscale copy, from a 256-bin histogram. */
-function percentiles(gray: Float32Array): { p5: number; p95: number } {
+/** The 1st, 5th, 95th and 99th percentiles (0-255) of a grayscale copy, from a 256-bin histogram. */
+export function percentiles(gray: Float32Array): { p1: number; p5: number; p95: number; p99: number } {
   const bins = new Uint32Array(256)
   for (const v of gray) bins[Math.round(v)]++
   const at = (q: number) => {
@@ -74,7 +76,7 @@ function percentiles(gray: Float32Array): { p5: number; p95: number } {
     }
     return 255
   }
-  return { p5: at(0.05), p95: at(0.95) }
+  return { p1: at(0.01), p5: at(0.05), p95: at(0.95), p99: at(0.99) }
 }
 
 /** Variance of the Laplacian (4-neighbour kernel) over the interior: low = blurry/flat. */
@@ -101,8 +103,8 @@ function laplacianVariance(gray: Float32Array, w: number, h: number): number {
 export function assessPixels(width: number, height: number, rgba: ArrayLike<number>, thumbW: number, thumbH: number): PhotoQuality {
   if (isTooSmall(width, height)) return 'too_small'
   const gray = grayscale(rgba, thumbW * thumbH)
-  const { p5, p95 } = percentiles(gray)
-  if (p95 < MIN_BRIGHT_P95 && p95 - p5 < MIN_CONTRAST) return 'too_dark'
+  const { p5, p99 } = percentiles(gray)
+  if (p99 < MIN_BRIGHT_P99 && p99 - p5 < MIN_CONTRAST) return 'too_dark' // light text on dark has a bright p99: ok
   if (Math.min(thumbW, thumbH) < BLUR_MIN_SHORT) return 'ok' // a text strip: sharp by nature, the server/AI judges the rest
   if (laplacianVariance(gray, thumbW, thumbH) < MIN_LAPLACIAN_VARIANCE) return 'blurry'
   return 'ok'
