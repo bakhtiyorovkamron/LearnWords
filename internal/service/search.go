@@ -120,6 +120,11 @@ type AddInput struct {
 // Leitner progress on first review). Rejects duplicates with ErrAlreadyExists (checked before insert).
 func (s *SearchService) Add(ctx context.Context, userID uuid.UUID, in AddInput) (*domain.ContextWithCards, error) {
 	word := strings.Join(strings.Fields(in.Word), " ")
+	if domain.LangFrom(ctx) == "de" {
+		// "das das Glück": a photo word from before the fix, or from a client that joins the
+		// article itself. The article is saved once.
+		word = dedupeArticle(word)
+	}
 	if word == "" || len([]rune(word)) > 100 {
 		return nil, fmt.Errorf("%w: word must be 1-100 characters", domain.ErrValidation)
 	}

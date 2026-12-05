@@ -394,8 +394,12 @@ func TestPhotoImport_Tiles_MergedInReadingOrderWithoutDuplicates_ChargedOnce(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "der Strand, ¨-e|Meer|die Insel, -n|Zimmer, -|Berg, =e"; found(res) != want {
+	// "der Strand, ¨-e": the article goes from the word into Article (stripArticles).
+	if want := "Strand, ¨-e|Meer|Insel, -n|Zimmer, -|Berg, =e"; found(res) != want {
 		t.Errorf("words %q, want %q", found(res), want)
+	}
+	if res.Words[0].FullWord != "der Strand, ¨-e" || res.Words[2].FullWord != "die Insel, -n" {
+		t.Errorf("full words %q, %q", res.Words[0].FullWord, res.Words[2].FullWord)
 	}
 	if res.Partial || res.Tiles != 4 || ai.calls != 4 {
 		t.Errorf("partial %v, tiles %d, calls %d", res.Partial, res.Tiles, ai.calls)

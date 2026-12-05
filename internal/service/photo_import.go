@@ -203,8 +203,10 @@ func wordKey(word string) string {
 }
 
 // clean trims the AI's list: drops entries without a word or translation and duplicates, caps the
-// length, fills FullWord and marks the words the user already has.
+// length, takes a German noun's article out of its word (stripArticles), fills FullWord and marks
+// the words the user already has.
 func (s *PhotoImportService) clean(ctx context.Context, userID uuid.UUID, found []domain.PhotoWord) ([]domain.PhotoWord, error) {
+	german := domain.LangFrom(ctx) == "de"
 	out := make([]domain.PhotoWord, 0, len(found))
 	seen := map[string]bool{}
 	for _, w := range found {
@@ -216,6 +218,9 @@ func (s *PhotoImportService) clean(ctx context.Context, userID uuid.UUID, found 
 			} else {
 				w.Article = &a
 			}
+		}
+		if german && w.WordType == "noun" {
+			stripArticles(&w)
 		}
 		if w.Word == "" || w.Translation == "" || len([]rune(w.Word)) > 100 || len([]rune(w.Translation)) > 500 {
 			continue
@@ -237,4 +242,27 @@ func (s *PhotoImportService) clean(ctx context.Context, userID uuid.UUID, found 
 		}
 	}
 	return out, nil
+}
+
+// stripArticles takes the articles a German noun's word starts with out of the word: the AI
+// sometimes answers "das Glück" with the article "das", which would be shown and saved as "das das
+// Glück". An empty Article is filled from them (the first der, die, das or der/die); a given one is
+// the AI's answer for the article and stays, even when the word's own differs. Only a word whose
+// rest starts with a capital letter loses anything (see leadingArticles).
+func stripArticles(w *domain.PhotoWord) {
+	articles, rest := leadingArticles(w.Word)
+	if len(articles) == 0 {
+		return
+	}
+	w.Word = rest
+	if w.Article != nil {
+		return
+	}
+	for _, a := range articles {
+		if isDefiniteArticle(a) {
+			a = strings.ToLower(a)
+			w.Article = &a
+			return
+		}
+	}
 }
