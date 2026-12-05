@@ -94,6 +94,25 @@ func (r *memFeatureRepo) Refund(_ context.Context, _ uuid.UUID, feature, day str
 	return nil
 }
 
+func (r *memFeatureRepo) CountDaily(_ context.Context, _ uuid.UUID, counter, day string, limit int) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := counter + "|" + day
+	if r.usage[k] >= limit {
+		return false, nil
+	}
+	r.usage[k]++
+	return true, nil
+}
+
+func (r *memFeatureRepo) UncountDaily(_ context.Context, _ uuid.UUID, counter, day string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := counter + "|" + day
+	r.usage[k] = max(r.usage[k]-1, 0)
+	return nil
+}
+
 func (r *memFeatureRepo) SetOverride(_ context.Context, _ uuid.UUID, feature string, enabled bool, limit *int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -104,7 +123,7 @@ func (r *memFeatureRepo) SetOverride(_ context.Context, _ uuid.UUID, feature str
 func ip(n int) *int { return &n }
 
 // defaultPhotoLimit mirrors the catalog default of photo_import.
-const defaultPhotoLimit = 2
+const defaultPhotoLimit = 10
 
 func TestFeatures_DefaultsWithoutOverrides(t *testing.T) {
 	s := NewFeatureService(newMemFeatureRepo())
@@ -122,8 +141,8 @@ func TestFeatures_DefaultsWithoutOverrides(t *testing.T) {
 		t.Errorf("photo_import: %+v", p)
 	}
 	for _, st := range states[1:] {
-		// daily_story and photo_ocr are unfinished: off until the admin turns them on (DisabledByDefault)
-		wantOn := st.Feature != domain.FeatureDailyStory && st.Feature != domain.FeaturePhotoOCR
+		// daily_story is unfinished: off until the admin turns it on (DisabledByDefault); photo_ocr is on
+		wantOn := st.Feature != domain.FeatureDailyStory
 		if st.Enabled != wantOn || st.DailyLimit != nil || st.Remaining != nil {
 			t.Errorf("%s must be unlimited and enabled=%v: %+v", st.Feature, wantOn, st)
 		}
@@ -383,5 +402,66 @@ func TestFeatures_RefundGoesBackToItsDay(t *testing.T) {
 	}
 	if a, b := repo.used(domain.FeaturePhotoImport, "2026-10-29"), repo.used(domain.FeaturePhotoImport, "2026-10-30"); a != 1 || b != 1 {
 		t.Errorf("used %d on the first day, %d on the next; want 1 and 1", a, b)
+	}
+}
+
+// SpendCredits pays from the bought balance only, even with free units left; a short balance is
+// ErrDailyLimit with it, and nothing is charged.
+func TestFeatures_SpendCreditsLeavesTheFreeUnits(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemFeatureRepo()
+	s := NewFeatureService(repo)
+	u := uuid.New()
+	_, err := s.SpendCredits(ctx, u, domain.FeaturePhotoImport, 1)
+	if n, ok := domain.CreditsOf(err); !errors.Is(err, domain.ErrDailyLimit) || !ok || n != 0 {
+		t.Fatalf("no balance: %v", err)
+	}
+	repo.setCredits(domain.FeaturePhotoImport, 2)
+	res, err := s.SpendCredits(ctx, u, domain.FeaturePhotoImport, 1)
+	if err != nil || res.FromCredits != 1 || res.FromDaily != 0 || res.Credits != 1 || res.DailyRemaining != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if st, _ := s.State(ctx, u, domain.FeaturePhotoImport); st.UsedToday != 0 || st.Credits != 1 || *st.Remaining != defaultPhotoLimit {
+		t.Errorf("the free units are untouched: %+v", st)
+	}
+	if _, err := s.SpendCredits(ctx, u, domain.FeaturePhotoImport, 0); !errors.Is(err, domain.ErrValidation) {
+		t.Errorf("n=0: %v", err)
+	}
+	_ = s.Set(ctx, u, domain.FeaturePhotoImport, false, nil)
+	if _, err := s.SpendCredits(ctx, u, domain.FeaturePhotoImport, 1); !errors.Is(err, domain.ErrFeatureDisabled) {
+		t.Errorf("switched off: %v", err)
+	}
+}
+
+// A daily counter that is no feature (photo_vision): counted up to its limit, given back, and never
+// one of the catalog's features (their usage is their own).
+func TestFeatures_CountDaily(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 10, 29, 12, 0, 0, 0, domain.FeatureTZ)
+	repo := newMemFeatureRepo()
+	s := NewFeatureService(repo, WithFeatureClock(func() time.Time { return at }))
+	u := uuid.New()
+	for i := range 2 {
+		if day, ok, err := s.CountDaily(ctx, u, domain.PhotoVisionCounter, 2); err != nil || !ok || day != "2026-10-29" {
+			t.Fatalf("count %d: %s %v %v", i+1, day, ok, err)
+		}
+	}
+	if _, ok, err := s.CountDaily(ctx, u, domain.PhotoVisionCounter, 2); err != nil || ok {
+		t.Fatalf("over the limit: %v %v", ok, err)
+	}
+	if err := s.UncountDaily(ctx, u, domain.PhotoVisionCounter, "2026-10-29"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.CountDaily(ctx, u, domain.PhotoVisionCounter, 2); !ok {
+		t.Error("a count given back can be used again")
+	}
+	if st, _ := s.State(ctx, u, domain.FeaturePhotoImport); st.UsedToday != 0 {
+		t.Errorf("the counter is not photo_import's usage: %+v", st)
+	}
+	if _, _, err := s.CountDaily(ctx, u, domain.FeaturePhotoImport, 2); !errors.Is(err, domain.ErrValidation) {
+		t.Errorf("a feature as a counter: %v", err)
+	}
+	if err := s.UncountDaily(ctx, u, domain.FeaturePhotoImport, "2026-10-29"); !errors.Is(err, domain.ErrValidation) {
+		t.Errorf("a feature as a counter, given back: %v", err)
 	}
 }

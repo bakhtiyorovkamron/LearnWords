@@ -15,9 +15,19 @@ const (
 	FeatureThemePicker        = "theme_picker"
 	FeatureFolderGames        = "folder_games"
 	// FeaturePhotoOCR: photos of German learners are read by OCR on our own server first, and the
-	// AI is called only for what OCR cannot do (in testing: off until the admin turns it on).
+	// AI's vision only for what OCR cannot do. On for everyone; with an admin's "off" for a user,
+	// every photo of theirs goes to the vision.
 	FeaturePhotoOCR = "photo_ocr"
 )
+
+// PhotoVisionCounter is a daily count in the usage table that is no feature of the catalog: the
+// photos a free unit paid for that the AI's vision read (the expensive reading: handwriting,
+// infographics, low OCR confidence, and every photo that OCR does not read). At most
+// FreeVisionPhotos a day; past them a vision read costs a bought credit.
+const PhotoVisionCounter = "photo_vision"
+
+// FreeVisionPhotos: of a day's free photos, at most this many may go to the AI's vision.
+const FreeVisionPhotos = 2
 
 // FeatureSpec describes a feature in the catalog. DefaultLimit nil = unlimited.
 type FeatureSpec struct {
@@ -31,13 +41,13 @@ func intp(n int) *int { return &n }
 
 // FeatureCatalog is the ordered list of features; all are enabled by default except the ones marked.
 var FeatureCatalog = []FeatureSpec{
-	{Name: FeaturePhotoImport, DefaultLimit: intp(2)},
+	{Name: FeaturePhotoImport, DefaultLimit: intp(10)},
 	{Name: FeatureDailyStory, DisabledByDefault: true},
 	{Name: FeatureWordSearch},
 	{Name: FeatureStoryAutotranslate},
 	{Name: FeatureThemePicker},
 	{Name: FeatureFolderGames},
-	{Name: FeaturePhotoOCR, DisabledByDefault: true},
+	{Name: FeaturePhotoOCR},
 }
 
 // FeatureByName looks a feature up in the catalog.

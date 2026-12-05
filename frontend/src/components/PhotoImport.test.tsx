@@ -327,6 +327,7 @@ describe('PhotoImport: rejected photos', () => {
     ['photo_not_document', 'No study text in this photo — take a picture of a textbook page or a word list.', 422],
     ['photo_unreadable', "The text can't be read — take the photo closer and straighter.", 422],
     ['photo_too_slow', 'The photo is too complex — try taking half of the page', 502],
+    ['photo_needs_ai', "This photo is complex (handwriting or a chart) — today's free ones of this kind are used up. Photograph a printed list or buy photos.", 422],
   ])('the server\'s %s gets its text, "not charged", and refreshes the quota', async (code, text, status) => {
     vi.mocked(photoApi.import).mockRejectedValue(fail(status, { error: 'x', code }))
     renderIt()
@@ -557,6 +558,44 @@ describe('PhotoImport: bought photos', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Buy more photos' }))
     expect(await screen.findByRole('dialog', { name: 'Buy photos' })).toBeTruthy()
     expect(screen.getByTestId('pack-photo_35').textContent).toContain('35 photos')
+  })
+
+  describe("photo_needs_ai (a complex photo past today's free ones of its kind)", () => {
+    const needsAI = () => vi.mocked(photoApi.import).mockRejectedValue(fail(422, { error: 'x', code: 'photo_needs_ai' }))
+
+    it('its message has a "Buy photos" button that opens the sheet in its voluntary form', async () => {
+      needsAI()
+      renderIt()
+      await screen.findByRole('button', { name: 'Buy more photos' }) // the packs are known
+      await pick(png())
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('This photo is complex (handwriting or a chart)')
+      expect(alert.textContent).toContain('Your daily limit was not used.')
+      fireEvent.click(within(alert).getByRole('button', { name: 'Buy photos' }))
+      expect(await screen.findByRole('dialog', { name: 'Buy photos' })).toBeTruthy()
+    })
+
+    it("with a request waiting for payment: no button in the message (the request's line is there)", async () => {
+      vi.mocked(purchasesApi.overview).mockResolvedValue(overview([request()]))
+      needsAI()
+      renderIt()
+      await screen.findByRole('button', { name: 'Request YD-1234 is waiting for payment' })
+      await pick(png())
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('This photo is complex')
+      expect(within(alert).queryByRole('button')).toBeNull()
+    })
+
+    it('with no packs: the message alone', async () => {
+      vi.mocked(purchasesApi.overview).mockResolvedValue({ ...overview(), packs: [] })
+      needsAI()
+      renderIt()
+      await waitFor(() => expect(purchasesApi.overview).toHaveBeenCalled())
+      await pick(png())
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('This photo is complex')
+      expect(within(alert).queryByRole('button')).toBeNull()
+    })
   })
 
   it('a 429 daily_limit from the import opens the sheet in "limit" form instead of an error', async () => {

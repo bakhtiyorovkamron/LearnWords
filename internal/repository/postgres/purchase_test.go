@@ -51,7 +51,7 @@ func addUser(t *testing.T, f moveFixture, role string, banned bool) uuid.UUID {
 	return u
 }
 
-// 2 free photos a day + 3 purchased ones, hit by far more parallel requests: exactly 5 get through,
+// photoLimit free photos a day + 3 purchased ones, hit by far more parallel requests: exactly that many get through,
 // and the balance ends at 0 without ever going below.
 func TestCredits_ParallelConsumeUsesDailyThenCreditsExactly(t *testing.T) {
 	f := newCreditsFixture(t, 3)

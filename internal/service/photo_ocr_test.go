@@ -331,12 +331,13 @@ func TestPhotoOCR_OnlyForGermanLearnersWithTheFlagOn(t *testing.T) {
 		})
 	}
 
-	// The flag is off until the admin turns it on.
+	// The flag is on for everyone: with no override the OCR reads the photo, not the vision.
 	e := newPhotoEnv([]domain.PhotoWord{{Word: "Vision", Translation: "зрение"}}, nil)
 	o := &fakeOCR{read: func(context.Context, []byte) ([]domain.OCRLine, error) { return list, nil }}
-	e.svc.WithOCR(o, &fakeText{}, &fakeCache{}, e.feats)
-	if _, err := e.svc.Import(context.Background(), e.user, photoPage(t)); err != nil || o.calls != 0 {
-		t.Errorf("photo_ocr by default: %v, ocr calls %d", err, o.calls)
+	e.svc.WithOCR(o, &fakeText{}, &fakeCache{rows: map[string]domain.WordTranslation{}}, e.feats)
+	res, err := e.svc.Import(context.Background(), e.user, photoPage(t))
+	if err != nil || o.calls != 1 || e.ai.calls != 0 || found(res) == "Vision" {
+		t.Errorf("photo_ocr by default: %v, ocr calls %d, vision calls %d", err, o.calls, e.ai.calls)
 	}
 }
 

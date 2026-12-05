@@ -112,20 +112,22 @@ func TestPhotoImport_AIFailureRefunds(t *testing.T) {
 	}
 }
 
+// 10 free photos a day. These are word lists the OCR reads (no vision: they never meet the vision
+// cap); the next photo is refused before OCR or any AI looks at it.
 func TestPhotoImport_LimitAndSwitch_StopBeforeTheAI(t *testing.T) {
 	ctx := context.Background()
-	e := newPhotoEnv([]domain.PhotoWord{{Word: "Hund", Translation: "собака"}}, nil)
-	for range defaultPhotoLimit {
-		if _, err := e.svc.Import(ctx, e.user, pngBytes); err != nil {
-			t.Fatal(err)
+	e := newOCREnv(t, ocrInput(85, ocrListPage...))
+	for i := range defaultPhotoLimit {
+		if _, err := e.svc.Import(ctx, e.user, photoPage(t)); err != nil {
+			t.Fatalf("photo %d: %v", i+1, err)
 		}
 	}
-	_, err := e.svc.Import(ctx, e.user, pngBytes)
-	if n, ok := domain.DailyLimitOf(err); !errors.Is(err, domain.ErrDailyLimit) || !ok || n != defaultPhotoLimit {
+	_, err := e.svc.Import(ctx, e.user, photoPage(t))
+	if n, ok := domain.DailyLimitOf(err); !errors.Is(err, domain.ErrDailyLimit) || !ok || n != 10 {
 		t.Fatalf("photo over the limit: %v", err)
 	}
-	if e.ai.calls != defaultPhotoLimit {
-		t.Errorf("the AI was called %d times, want %d", e.ai.calls, defaultPhotoLimit)
+	if e.ocr.calls != defaultPhotoLimit || e.ai.calls != 0 {
+		t.Errorf("ocr calls %d (want %d), vision calls %d (want 0)", e.ocr.calls, defaultPhotoLimit, e.ai.calls)
 	}
 
 	e2 := newPhotoEnv(nil, nil)
@@ -226,13 +228,29 @@ func (q *countingQuota) Refund(_ context.Context, _ uuid.UUID, _ string, res dom
 	return nil
 }
 
+// The photo is paid by a credit, so these are never needed.
+func (q *countingQuota) SpendCredits(context.Context, uuid.UUID, string, int) (domain.ConsumeResult, error) {
+	return domain.ConsumeResult{}, errors.New("not expected")
+}
+func (q *countingQuota) CountDaily(context.Context, uuid.UUID, string, int) (string, bool, error) {
+	return "", false, errors.New("not expected")
+}
+func (q *countingQuota) UncountDaily(context.Context, uuid.UUID, string, string) error {
+	return errors.New("not expected")
+}
+
 // After the free photos of the day the purchased ones are used; a failed AI call gives the credit
-// back, and when both are gone it is the daily limit with the balance.
+// back, and when both are gone it is the daily limit with the balance. (An admin's limit of 2 keeps
+// the free photos, read by the vision, within the day's free vision reads.)
 func TestPhotoImport_CreditsAfterTheFreePhotos(t *testing.T) {
 	ctx := context.Background()
 	e := newPhotoEnv([]domain.PhotoWord{{Word: "Hund", Translation: "собака"}}, nil)
+	const limit = domain.FreeVisionPhotos
+	if err := e.feats.Set(ctx, e.user, domain.FeaturePhotoImport, true, ip(limit)); err != nil {
+		t.Fatal(err)
+	}
 	e.repo.setCredits(domain.FeaturePhotoImport, 2)
-	for range defaultPhotoLimit {
+	for range limit {
 		if _, err := e.svc.Import(ctx, e.user, pngBytes); err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +263,7 @@ func TestPhotoImport_CreditsAfterTheFreePhotos(t *testing.T) {
 	if _, err := e.svc.Import(ctx, e.user, pngBytes); !errors.Is(err, domain.ErrUpstream) {
 		t.Fatal(err)
 	}
-	if st, _ := e.feats.State(ctx, e.user, domain.FeaturePhotoImport); st.Credits != 1 || st.UsedToday != defaultPhotoLimit {
+	if st, _ := e.feats.State(ctx, e.user, domain.FeaturePhotoImport); st.Credits != 1 || st.UsedToday != limit {
 		t.Fatalf("the failed call's credit is back: %+v", st)
 	}
 	e.ai.err = nil

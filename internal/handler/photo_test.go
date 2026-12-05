@@ -85,14 +85,19 @@ func TestPhotoImport_Errors(t *testing.T) {
 		}
 	}
 
-	// the daily limit: that many photos, the next one is a 429 with the limit
-	for i := range defaultPhotoLimit {
+	// the daily limit (an admin's 2, within the free vision reads): that many photos, the next one
+	// is a 429 with the limit
+	limit := domain.FreeVisionPhotos
+	if err := feats.Set(context.Background(), user, domain.FeaturePhotoImport, true, &limit); err != nil {
+		t.Fatal(err)
+	}
+	for i := range limit {
 		if w := upload(r, "image", png); w.Code != 200 {
 			t.Fatalf("photo %d: %d", i+1, w.Code)
 		}
 	}
 	w := upload(r, "image", png)
-	if m := decode(t, w); w.Code != 429 || m["code"] != "daily_limit" || m["limit"] != float64(defaultPhotoLimit) || m["credits"] != float64(0) {
+	if m := decode(t, w); w.Code != 429 || m["code"] != "daily_limit" || m["limit"] != float64(limit) || m["credits"] != float64(0) {
 		t.Errorf("limit: %d %s", w.Code, w.Body)
 	}
 
@@ -139,13 +144,17 @@ func TestPhotoImport_SpendsCreditsAfterTheFreeOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	feats := service.NewFeatureService(mem)
+	limit := domain.FreeVisionPhotos // an admin's limit: the free photos stay within the free vision reads
+	if err := feats.Set(context.Background(), user, domain.FeaturePhotoImport, true, &limit); err != nil {
+		t.Fatal(err)
+	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set(userIDKey, user) }, NativeLang())
 	r.POST("/photo-import", NewPhotoHandler(service.NewPhotoImportService(okReader{}, noWords{}, feats)).Import)
 
-	for i := range defaultPhotoLimit {
+	for i := range limit {
 		w := upload(r, "image", png)
-		if m := decode(t, w); w.Code != 200 || m["remaining"] != float64(defaultPhotoLimit-1-i) || m["credits"] != float64(2) {
+		if m := decode(t, w); w.Code != 200 || m["remaining"] != float64(limit-1-i) || m["credits"] != float64(2) {
 			t.Fatalf("free photo %d: %d %s", i+1, w.Code, w.Body)
 		}
 	}
@@ -156,8 +165,48 @@ func TestPhotoImport_SpendsCreditsAfterTheFreeOnes(t *testing.T) {
 		}
 	}
 	w := upload(r, "image", png)
-	if m := decode(t, w); w.Code != 429 || m["code"] != "daily_limit" || m["limit"] != float64(defaultPhotoLimit) || m["credits"] != float64(0) {
+	if m := decode(t, w); w.Code != 429 || m["code"] != "daily_limit" || m["limit"] != float64(limit) || m["credits"] != float64(0) {
 		t.Errorf("both used up: %d %s", w.Code, w.Body)
+	}
+}
+
+// Of the 10 free photos, 2 a day may be read by the vision (every photo here is: there is no OCR).
+// The third is a 422 photo_needs_ai and costs nothing; with a bought photo, that pays instead.
+func TestPhotoImport_VisionCap(t *testing.T) {
+	r, feats, user := photoEnv(t)
+	ctx := context.Background()
+	for i := range domain.FreeVisionPhotos {
+		if w := upload(r, "image", png); w.Code != 200 {
+			t.Fatalf("vision photo %d: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	w := upload(r, "image", png)
+	if m := decode(t, w); w.Code != 422 || m["code"] != "photo_needs_ai" {
+		t.Fatalf("third vision photo: %d %s", w.Code, w.Body)
+	}
+	if st, _ := feats.State(ctx, user, domain.FeaturePhotoImport); st.UsedToday != 2 || *st.Remaining != defaultPhotoLimit-2 {
+		t.Errorf("photo_needs_ai must cost nothing: %+v", st)
+	}
+
+	mem := &memFeatures{ov: map[string]domain.FeatureOverride{}}
+	feats = service.NewFeatureService(mem)
+	if _, err := mem.AddCredits(ctx, user, domain.FeaturePhotoImport, 1, domain.CreditPurchase, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	r = gin.New()
+	r.Use(func(c *gin.Context) { c.Set(userIDKey, user) }, NativeLang())
+	r.POST("/photo-import", NewPhotoHandler(service.NewPhotoImportService(okReader{}, noWords{}, feats)).Import)
+	for range domain.FreeVisionPhotos {
+		if w := upload(r, "image", png); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	w = upload(r, "image", png)
+	if m := decode(t, w); w.Code != 200 || m["credits"] != float64(0) || m["remaining"] != float64(defaultPhotoLimit-2) {
+		t.Errorf("with a bought photo: %d %s", w.Code, w.Body)
+	}
+	if w := upload(r, "image", png); w.Code != 422 || decode(t, w)["code"] != "photo_needs_ai" {
+		t.Errorf("the bought photo is spent: %d %s", w.Code, w.Body)
 	}
 }
 

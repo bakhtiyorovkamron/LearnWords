@@ -25,7 +25,9 @@ const photoFormOverhead = 1 << 20
 // The words are NOT saved: the client shows them, and the chosen ones are saved with
 // POST /api/search-word/add. Costs one unit of photo_import: a free daily one, or a purchased
 // credit once those are used up (403 feature_disabled, 429 daily_limit when neither is left); the
-// unit is given back to its source if the AI could read nothing.
+// unit is given back to its source if the AI could read nothing. Of the free photos, at most
+// domain.FreeVisionPhotos a day may be read by the AI's vision (what OCR cannot read); past them a
+// credit pays instead, and without one it is 422 photo_needs_ai (nothing is charged).
 func (h *PhotoHandler) Import(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxPhotoBytes+photoFormOverhead)
 	fh, err := c.FormFile("image")

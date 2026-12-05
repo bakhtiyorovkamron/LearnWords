@@ -17,7 +17,7 @@ import (
 )
 
 // defaultPhotoLimit mirrors the catalog default of photo_import.
-const defaultPhotoLimit = 2
+const defaultPhotoLimit = 10
 
 type memFeatures struct {
 	mu      sync.Mutex
@@ -121,6 +121,24 @@ func (r *memFeatures) Refund(_ context.Context, u uuid.UUID, f, _ string, res do
 	if res.FromCredits > 0 {
 		r.credits[creditKey(u, f)] += res.FromCredits
 	}
+	return nil
+}
+func (r *memFeatures) CountDaily(_ context.Context, _ uuid.UUID, counter, _ string, limit int) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.count == nil {
+		r.count = map[string]int{}
+	}
+	if r.count[counter] >= limit {
+		return false, nil
+	}
+	r.count[counter]++
+	return true, nil
+}
+func (r *memFeatures) UncountDaily(_ context.Context, _ uuid.UUID, counter, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.count[counter] = max(r.count[counter]-1, 0)
 	return nil
 }
 func (r *memFeatures) SetOverride(_ context.Context, _ uuid.UUID, f string, en bool, l *int) error {
@@ -235,8 +253,11 @@ func TestMe_ContainsFeatures(t *testing.T) {
 	if len(f) != 7 {
 		t.Fatalf("features: %v", f)
 	}
-	if f["photo_ocr"].(map[string]any)["enabled"] != false {
-		t.Errorf("photo_ocr is off until the admin turns it on: %v", f["photo_ocr"])
+	if f["photo_ocr"].(map[string]any)["enabled"] != true {
+		t.Errorf("photo_ocr is on by default: %v", f["photo_ocr"])
+	}
+	if p := f["photo_import"].(map[string]any); p["daily_limit"] != float64(10) {
+		t.Errorf("10 free photos a day: %v", p)
 	}
 	if f["theme_picker"].(map[string]any)["enabled"] != true {
 		t.Errorf("theme_picker is on by default: %v", f["theme_picker"])

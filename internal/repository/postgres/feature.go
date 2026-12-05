@@ -177,6 +177,35 @@ func (r *FeatureRepository) Refund(ctx context.Context, userID uuid.UUID, featur
 	return tx.Commit(ctx)
 }
 
+// CountDaily adds 1 to the user's count of counter (a feature_usage row of a key that is no
+// feature, such as photo_vision) for the day, if it is below limit. ok=false → it is at the limit
+// and nothing changed. One statement: parallel calls wait on the row, so they cannot go over it.
+func (r *FeatureRepository) CountDaily(ctx context.Context, userID uuid.UUID, counter, day string, limit int) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	var n int
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO feature_usage AS u (user_id, feature, day, count) VALUES ($1, $2, $3::date, 1)
+		ON CONFLICT (user_id, feature, day) DO UPDATE SET count = u.count + 1 WHERE u.count < $4::int
+		RETURNING count`, userID, counter, day, limit).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, notFoundOnFK(err)
+	}
+	return true, nil
+}
+
+// UncountDaily takes 1 back from the user's count of counter for the day (never below 0).
+func (r *FeatureRepository) UncountDaily(ctx context.Context, userID uuid.UUID, counter, day string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE feature_usage SET count = GREATEST(count - 1, 0)
+		WHERE user_id = $1 AND feature = $2 AND day = $3::date`, userID, counter, day)
+	return err
+}
+
 // AddCredits changes the purchased balance by delta and records it in credit_ledger, in one
 // transaction. Returns the new balance. A delta that would take the balance below 0 is
 // ErrValidation (nothing changes); an unknown user is ErrNotFound.

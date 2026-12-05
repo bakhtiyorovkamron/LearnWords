@@ -24,11 +24,13 @@ import { TelegramRequiredPrompt } from './WordLimitNotice'
  */
 // Which message a rejected photo gets: by the on-device verdict, or by the server's code (422, or
 // 502 photo_too_slow for a page too dense to read in time). All of them were not charged.
+// photo_needs_ai: only the AI's vision can read it, and today's free photos of that kind are used up.
 const REJECTIONS = { too_small: 'photo.errTooSmall', too_dark: 'photo.errTooDark', blurry: 'photo.errBlurry' } as const
 const REJECTION_CODES: Record<string, string> = {
   photo_not_document: 'photo.errNotDocument',
   photo_unreadable: 'photo.errUnreadable',
   photo_too_slow: 'photo.errTooSlow',
+  photo_needs_ai: 'photo.errNeedsAI',
 }
 
 const BIG_DOTS_UP_TO = 5 // quota dots: larger up to this limit, smaller above it
@@ -277,6 +279,8 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
   // Photos rejected before or after the AI look: the daily limit was not used.
   const rejection = err instanceof PhotoQualityError ? REJECTIONS[err.reason] : REJECTION_CODES[apiErrorInfo(err).code ?? '']
   const limitInSheet = canBuy && apiErrorInfo(err).code === 'daily_limit' // the sheet says it instead
+  // A complex photo past today's free ones of its kind: a bought photo would read it.
+  const offerBuy = canBuy && !pending && apiErrorInfo(err).code === 'photo_needs_ai'
   // The word limit without Telegram: the connect card instead of an error (the words before it are added).
   const wordLimitHit = isTelegramRequired(add.error)
   if (err && !localError && !limitInSheet && !wordLimitHit) {
@@ -418,6 +422,12 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
           <div>
             <p>{shown}</p>
             {rejection && !localError && <p className="mt-1 text-muted">{t('photo.notCharged')}</p>}
+            {offerBuy && !localError && (
+              <button type="button" onClick={() => setBuying({ mode: 'voluntary' })}
+                className="mt-1 font-bold text-accent-text hover:underline">
+                {t('buy.cta')}
+              </button>
+            )}
           </div>
         </div>
       )}

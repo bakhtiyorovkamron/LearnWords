@@ -21,6 +21,11 @@ type FeatureRepository interface {
 	// Refund gives res back to the sources it was taken from.
 	Refund(ctx context.Context, userID uuid.UUID, feature, day string, res domain.ConsumeResult) error
 	SetOverride(ctx context.Context, userID uuid.UUID, feature string, enabled bool, dailyLimit *int) error
+	// CountDaily adds 1 to the day's count of counter (a usage key that is no feature) if it is
+	// below limit; ok=false → at the limit, nothing changed.
+	CountDaily(ctx context.Context, userID uuid.UUID, counter, day string, limit int) (ok bool, err error)
+	// UncountDaily takes 1 back from the day's count of counter (never below 0).
+	UncountDaily(ctx context.Context, userID uuid.UUID, counter, day string) error
 }
 
 // FeatureService decides what a user may do: per-user on/off switches and daily limits, with
@@ -161,6 +166,52 @@ func (s *FeatureService) Consume(ctx context.Context, userID uuid.UUID, feature 
 		return domain.ConsumeResult{}, &domain.DailyLimitError{Limit: *limit, Credits: res.Credits}
 	}
 	return res, nil
+}
+
+// SpendCredits takes n units from the purchased balance only, never from today's free units (a
+// photo the free units may not pay for). When the balance is short → ErrDailyLimit carrying it,
+// and nothing is charged. res.DailyRemaining is nil: no free unit was looked at.
+func (s *FeatureService) SpendCredits(ctx context.Context, userID uuid.UUID, feature string, n int) (domain.ConsumeResult, error) {
+	if n <= 0 {
+		return domain.ConsumeResult{}, fmt.Errorf("%w: n must be positive", domain.ErrValidation)
+	}
+	limit, err := s.effective(ctx, userID, feature)
+	if err != nil {
+		return domain.ConsumeResult{}, err
+	}
+	res, ok, err := s.repo.Consume(ctx, userID, feature, s.day(), n, 0) // a limit of 0: all from the balance
+	if err != nil {
+		return domain.ConsumeResult{}, err
+	}
+	if !ok {
+		e := &domain.DailyLimitError{Credits: res.Credits}
+		if limit != nil {
+			e.Limit = *limit
+		}
+		return domain.ConsumeResult{}, e
+	}
+	res.DailyRemaining = nil
+	return res, nil
+}
+
+// CountDaily counts one use of counter, a daily count that is no feature of the catalog
+// (domain.PhotoVisionCounter), if today's count is below limit. ok=false → today's are used up
+// and nothing changed. day is the day counted, for UncountDaily.
+func (s *FeatureService) CountDaily(ctx context.Context, userID uuid.UUID, counter string, limit int) (day string, ok bool, err error) {
+	if domain.IsFeature(counter) { // its usage row is the feature's own
+		return "", false, fmt.Errorf("%w: %s is a feature, not a counter", domain.ErrValidation, counter)
+	}
+	day = s.day()
+	ok, err = s.repo.CountDaily(ctx, userID, counter, day, limit)
+	return day, ok, err
+}
+
+// UncountDaily gives back one use of counter that CountDaily counted on day.
+func (s *FeatureService) UncountDaily(ctx context.Context, userID uuid.UUID, counter, day string) error {
+	if domain.IsFeature(counter) {
+		return fmt.Errorf("%w: %s is a feature, not a counter", domain.ErrValidation, counter)
+	}
+	return s.repo.UncountDaily(ctx, userID, counter, day)
 }
 
 // Refund gives a Consume back (a failed AI call must not cost the user anything): the free units

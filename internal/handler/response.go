@@ -67,6 +67,9 @@ func writeError(c *gin.Context, err error) {
 	case errors.Is(err, domain.ErrPhotoUnreadable):
 		c.AbortWithStatusJSON(http.StatusUnprocessableEntity, errorResponse{Error: "the text in the photo cannot be read", Code: "photo_unreadable"})
 		return
+	case errors.Is(err, domain.ErrPhotoNeedsAI):
+		c.AbortWithStatusJSON(http.StatusUnprocessableEntity, errorResponse{Error: "the photo needs the AI and today's free ones of that kind are used up", Code: "photo_needs_ai"})
+		return
 	case errors.Is(err, domain.ErrPhotoTooSlow): // before ErrUpstream: it is one, with its own code
 		slog.ErrorContext(c.Request.Context(), "upstream failed", requestLogAttrs(c, err)...)
 		c.AbortWithStatusJSON(http.StatusBadGateway, errorResponse{Error: "the photo took too long to read", Code: "photo_too_slow"})

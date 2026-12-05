@@ -15,7 +15,7 @@ import (
 )
 
 // photoLimit mirrors the catalog default of photo_import.
-const photoLimit = 2
+const photoLimit = 10
 
 func TestFeatures_ParallelConsumeNeverExceedsLimit(t *testing.T) {
 	f := newMoveFixture(t)
@@ -93,5 +93,69 @@ func TestFeatures_Postgres_FirstInsertChecksLimit_ResetRefundSet(t *testing.T) {
 	}
 	if err := svc.Set(ctx, uuid.New(), domain.FeaturePhotoImport, true, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown user: %v", err)
+	}
+}
+
+// photo_vision is a daily count in feature_usage: parallel requests never go over its limit, a
+// give-back never takes it below 0, and it is not photo_import's usage. SpendCredits pays from the
+// bought balance only.
+func TestFeatures_Postgres_DailyCounter_SpendCredits(t *testing.T) {
+	f := newMoveFixture(t)
+	ctx := context.Background()
+	repo := NewFeatureRepository(f.pool)
+	svc := service.NewFeatureService(repo)
+
+	var ok, refused atomic.Int32
+	var wg sync.WaitGroup
+	for range domain.FreeVisionPhotos + 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			switch _, counted, err := svc.CountDaily(ctx, f.user, domain.PhotoVisionCounter, domain.FreeVisionPhotos); {
+			case err != nil:
+				t.Error(err)
+			case counted:
+				ok.Add(1)
+			default:
+				refused.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != domain.FreeVisionPhotos || refused.Load() != 6 {
+		t.Fatalf("counted %d, refused %d; want %d and 6", ok.Load(), refused.Load(), domain.FreeVisionPhotos)
+	}
+	day := domain.FeatureDay(time.Now())
+	usage, err := repo.Usage(ctx, f.user, day)
+	if err != nil || usage[domain.PhotoVisionCounter] != domain.FreeVisionPhotos || usage[domain.FeaturePhotoImport] != 0 {
+		t.Fatalf("usage %v, %v", usage, err)
+	}
+	for range domain.FreeVisionPhotos + 3 {
+		if err := svc.UncountDaily(ctx, f.user, domain.PhotoVisionCounter, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if usage, _ := repo.Usage(ctx, f.user, day); usage[domain.PhotoVisionCounter] != 0 {
+		t.Errorf("given back below 0: %v", usage)
+	}
+	if counted, err := repo.CountDaily(ctx, f.user, domain.PhotoVisionCounter, day, 0); counted || err != nil {
+		t.Errorf("a limit of 0: %v %v", counted, err)
+	}
+	if _, err := repo.CountDaily(ctx, uuid.New(), domain.PhotoVisionCounter, day, 2); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown user: %v", err)
+	}
+
+	if _, err := svc.SpendCredits(ctx, f.user, domain.FeaturePhotoImport, 1); !errors.Is(err, domain.ErrDailyLimit) {
+		t.Fatalf("no balance: %v", err)
+	}
+	if _, err := repo.AddCredits(ctx, f.user, domain.FeaturePhotoImport, 2, domain.CreditPurchase, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SpendCredits(ctx, f.user, domain.FeaturePhotoImport, 1)
+	if err != nil || res.FromCredits != 1 || res.FromDaily != 0 || res.Credits != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if st, _ := svc.State(ctx, f.user, domain.FeaturePhotoImport); st.UsedToday != 0 || st.Credits != 1 || *st.Remaining != photoLimit {
+		t.Errorf("the free photos are untouched: %+v", st)
 	}
 }

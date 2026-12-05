@@ -59,4 +59,7 @@ var (
 	// ErrPhotoTooSlow: the AI did not finish reading the photo in time (a very dense page). It is an
 	// upstream error, so it is also errors.Is(err, ErrUpstream).
 	ErrPhotoTooSlow = fmt.Errorf("%w: the photo took too long to read", ErrUpstream)
+	// ErrPhotoNeedsAI: only the AI's vision can read the photo, a free unit would pay for it, today's
+	// FreeVisionPhotos are used up and there is no bought credit to pay instead.
+	ErrPhotoNeedsAI = errors.New("the photo needs the AI's vision and today's free ones are used up")
 )

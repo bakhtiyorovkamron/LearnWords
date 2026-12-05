@@ -27,10 +27,14 @@ type PhotoReader interface {
 	ExtractPhotoWords(ctx context.Context, image []byte, mediaType string) (domain.PhotoReading, error)
 }
 
-// PhotoQuota is the user's photo quota: free daily units, then purchased credits (FeatureService).
+// PhotoQuota is the user's photo quota: free daily units, then purchased credits, and the daily
+// count of free photos read by the AI's vision (FeatureService).
 type PhotoQuota interface {
 	Consume(ctx context.Context, userID uuid.UUID, feature string, n int) (domain.ConsumeResult, error)
 	Refund(ctx context.Context, userID uuid.UUID, feature string, res domain.ConsumeResult) error
+	SpendCredits(ctx context.Context, userID uuid.UUID, feature string, n int) (domain.ConsumeResult, error)
+	CountDaily(ctx context.Context, userID uuid.UUID, counter string, limit int) (day string, ok bool, err error)
+	UncountDaily(ctx context.Context, userID uuid.UUID, counter, day string) error
 }
 
 type PhotoImportService struct {
@@ -55,7 +59,8 @@ var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/w
 // when OCR cannot do it, or fails. One photo = one unit of the user's photo_import quota (a free
 // daily unit, or a purchased credit once those are used up), however many tiles and whichever way
 // it is read; it is taken just before the reading and given back to the same source if nothing
-// could be read. Everything that can be refused without the AI (bad image, no API key, feature
+// could be read. A free photo goes to the vision only within the day's free vision reads
+// (allowVision). Everything that can be refused without the AI (bad image, no API key, feature
 // off, limit reached) happens before any AI cost.
 func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image []byte) (*domain.PhotoImportResult, error) {
 	if len(image) == 0 {
@@ -90,11 +95,14 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 	var perTile []int
 	partial := false
 	path := pathVision
+	var vision visionPass
 	if s.ocrEnabled(ctx, userID, splitErr == nil) {
 		found, path = s.readByOCR(ctx, userID, tiles)
 	}
 	if path == pathVision && ctx.Err() == nil {
-		found, perTile, partial, err = mergeTiles(s.readTiles(ctx, tiles, mediaType))
+		if spent, vision, err = s.allowVision(ctx, userID, spent); err == nil {
+			found, perTile, partial, err = mergeTiles(s.readTiles(ctx, tiles, mediaType))
+		}
 	}
 	if ctx.Err() != nil { // the client went away: nobody gets the words, so nothing is charged
 		err = fmt.Errorf("%w: %v", domain.ErrUpstream, ctx.Err())
@@ -103,11 +111,12 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 	if err != nil {
 		// refund does not use the (possibly cancelled) ctx.
 		s.refund(ctx, userID, spent)
+		s.uncountVision(ctx, userID, vision)
 	} else {
 		words, err = s.clean(ctx, userID, found)
 	}
 	// Counts only: never the image or the words.
-	slog.InfoContext(ctx, "photo-import", "user_id", userID, "path", path, "tiles", len(tiles), "words_per_tile", perTile,
+	slog.InfoContext(ctx, "photo-import", "user_id", userID, "path", path, "vision", vision.how, "tiles", len(tiles), "words_per_tile", perTile,
 		"merged", len(words), "partial", partial, "ok", err == nil, "took_ms", time.Since(start).Milliseconds())
 	if err != nil {
 		return nil, err
@@ -176,6 +185,55 @@ func mergeTiles(read []tileReading) (words []domain.PhotoWord, perTile []int, pa
 		return nil, perTile, false, domain.ErrPhotoUnreadable
 	default:
 		return nil, perTile, false, domain.ErrPhotoNotDocument
+	}
+}
+
+// visionPass says how a photo was let through to the AI's vision (allowVision). how: "free" (one
+// of the day's free vision reads, counted on day), "credit" (a bought credit pays for the photo),
+// "credit_instead" (a credit pays instead of the free unit), "needs_ai" (refused); "" = no vision.
+type visionPass struct {
+	how, day string
+}
+
+// allowVision decides whether a photo may be read by the AI's vision, the expensive reading. A
+// photo a bought credit pays for always may. A free one may while fewer than
+// domain.FreeVisionPhotos free photos went to the vision today; it is counted here. Past them a
+// bought credit pays for the photo instead of the free unit (the free unit is given back), and
+// without one it is ErrPhotoNeedsAI. paid is what pays for the photo now: the caller refunds it on
+// any error, as it does spent.
+func (s *PhotoImportService) allowVision(ctx context.Context, userID uuid.UUID, spent domain.ConsumeResult) (paid domain.ConsumeResult, pass visionPass, err error) {
+	if spent.FromCredits > 0 {
+		return spent, visionPass{how: "credit"}, nil
+	}
+	day, ok, err := s.quota.CountDaily(ctx, userID, domain.PhotoVisionCounter, domain.FreeVisionPhotos)
+	if err != nil {
+		return spent, visionPass{}, err
+	}
+	if ok {
+		return spent, visionPass{how: "free", day: day}, nil
+	}
+	credit, err := s.quota.SpendCredits(ctx, userID, domain.FeaturePhotoImport, 1)
+	if errors.Is(err, domain.ErrDailyLimit) {
+		return spent, visionPass{how: "needs_ai"}, domain.ErrPhotoNeedsAI
+	}
+	if err != nil {
+		return spent, visionPass{}, err
+	}
+	s.refund(ctx, userID, spent) // the free unit: the credit pays for this photo
+	if spent.DailyRemaining != nil {
+		left := *spent.DailyRemaining + spent.FromDaily
+		credit.DailyRemaining = &left
+	}
+	return credit, visionPass{how: "credit_instead"}, nil
+}
+
+// uncountVision gives back the free vision read of a photo that ended up costing nothing.
+func (s *PhotoImportService) uncountVision(ctx context.Context, userID uuid.UUID, pass visionPass) {
+	if pass.day == "" {
+		return
+	}
+	if err := s.quota.UncountDaily(context.WithoutCancel(ctx), userID, domain.PhotoVisionCounter, pass.day); err != nil {
+		slog.ErrorContext(ctx, "photo import: vision count give-back failed", "user_id", userID, "err", err)
 	}
 }
 
