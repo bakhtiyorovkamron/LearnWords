@@ -31,6 +31,14 @@ func TestLeadingArticles(t *testing.T) {
 		"dasGlück":                 {nil, "dasGlück"},
 		"Ein und Alles":            {nil, "Ein und Alles"}, // the rest "und Alles" is no noun
 		"einsteigen":               {nil, "einsteigen"},
+		// saved once split at every "/"
+		"der / die Bekannte":              {[]string{"der/die"}, "Bekannte"},
+		"der / die der / die Bekannte":    {[]string{"der/die", "der/die"}, "Bekannte"},
+		"der / die die Bekannte":          {[]string{"der/die", "die"}, "Bekannte"},
+		"der der / die Bekannte":          {[]string{"der", "der/die"}, "Bekannte"},
+		"der/das Joghurt":                 {[]string{"der/das"}, "Joghurt"},
+		"der / die / das":                 {nil, "der / die / das"},
+		"der / die Bekannte / der Freund": {[]string{"der/die"}, "Bekannte / der Freund"},
 	} {
 		articles, rest := leadingArticles(word)
 		if !slices.Equal(articles, want.articles) || rest != want.rest {
@@ -50,6 +58,11 @@ func TestDedupeArticle(t *testing.T) {
 		"der die das":              "der die das",
 		"das Ein und Alles":        "das Ein und Alles",
 		"eine Ausbildung machen":   "eine Ausbildung machen",
+		// saved once split at every "/"
+		"der / die der / die Bekannte": "der/die Bekannte",
+		"der / die die Bekannte":       "der/die Bekannte",
+		"der der / die Bekannte":       "der Bekannte",       // the first group is what was the Article field
+		"der / die Bekannte":           "der / die Bekannte", // one group: CardWord joins it
 	} {
 		if got := dedupeArticle(word); got != want {
 			t.Errorf("dedupeArticle(%q) = %q, want %q", word, got, want)
@@ -90,6 +103,8 @@ func TestPhotoImport_NoDoubledArticles(t *testing.T) {
 		"a capital article in the word":                {noun("Das Glück", nil), "Glück", "das", "das Glück"},
 		"der/die in the word":                          {noun("der/die Bekannte", nil), "Bekannte", "der/die", "der/die Bekannte"},
 		"der/die in the word, and the article":         {noun("der/die Bekannte", sp("der/die")), "Bekannte", "der/die", "der/die Bekannte"},
+		"der/das in the word":                          {noun("der/das Joghurt", nil), "Joghurt", "der/das", "der/das Joghurt"},
+		"der / die in the word":                        {noun("der / die Bekannte", nil), "Bekannte", "der/die", "der/die Bekannte"},
 		"an indefinite article is dropped":             {noun("ein Hund", nil), "Hund", "", "Hund"},
 		"a noun that starts with an article-like word": {noun("Ein und Alles", sp("das")), "Ein und Alles", "das", "das Ein und Alles"},
 		"a phrase keeps its article": {
@@ -138,6 +153,27 @@ func TestSearchAdd_ADoubledArticleIsSavedOnce(t *testing.T) {
 	} {
 		if card, source := add(t, word); card != want || source != want {
 			t.Errorf("%q saved as card %q, context %q; want %q", word, card, source, want)
+		}
+	}
+	// Doubled and split at every "/", as an old photo import and the old saving made it.
+	for word, want := range map[string]string{
+		"der / die der / die Bekannte": "der/die Bekannte",
+		"der / die die Bekannte":       "der/die Bekannte",
+		"der / die Bekannte":           "der/die Bekannte",
+	} {
+		if card, _ := add(t, word); card != want {
+			t.Errorf("%q saved as card %q, want %q", word, card, want)
+		}
+	}
+}
+
+func TestIsDefiniteArticle(t *testing.T) {
+	for a, want := range map[string]bool{
+		"der": true, "Das": true, "der/die": true, "der/das": true,
+		"den": false, "ein": false, "": false, "der/": false, "der/ein": false,
+	} {
+		if got := isDefiniteArticle(a); got != want {
+			t.Errorf("isDefiniteArticle(%q) = %v, want %v", a, got, want)
 		}
 	}
 }
