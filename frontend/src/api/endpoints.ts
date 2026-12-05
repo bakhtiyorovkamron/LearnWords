@@ -390,7 +390,7 @@ export const telegramBroadcastApi = {
   get: (id: number) => api.get<TelegramBroadcast>(`/admin/telegram/broadcasts/${id}`).then((r) => r.data),
 }
 
-export type FeatureName = 'photo_import' | 'daily_story' | 'word_search' | 'story_autotranslate' | 'theme_picker' | 'folder_games'
+export type FeatureName = 'photo_import' | 'daily_story' | 'word_search' | 'story_autotranslate' | 'theme_picker' | 'folder_games' | 'photo_ocr'
 
 /** A feature as the admin sees it for one user. daily_limit is the effective limit (null = unlimited). */
 export interface FeatureState {

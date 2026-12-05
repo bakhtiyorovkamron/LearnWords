@@ -37,6 +37,11 @@ type PhotoImportService struct {
 	ai    PhotoReader // nil → no API key
 	words WordExistence
 	quota PhotoQuota
+	// The OCR-first reading (WithOCR); off while any of them is nil.
+	ocr   PhotoOCR
+	text  PhotoTextAI
+	cache TranslationCache
+	flags FeatureGate
 }
 
 func NewPhotoImportService(ai PhotoReader, words WordExistence, quota PhotoQuota) *PhotoImportService {
@@ -45,10 +50,12 @@ func NewPhotoImportService(ai PhotoReader, words WordExistence, quota PhotoQuota
 
 var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
 
-// Import reads the words off a photo, a big one in tiles read in parallel. One photo = one unit of
-// the user's photo_import quota (a free daily unit, or a purchased credit once those are used up),
-// however many tiles; it is taken just before the AI calls and given back to the same source if no
-// tile could be read. Everything that can be refused without the AI (bad image, no API key, feature
+// Import reads the words off a photo, a big one in tiles read in parallel. For a German learner
+// with photo_ocr on, OCR on our own server reads it first (readByOCR) and the AI's vision only
+// when OCR cannot do it, or fails. One photo = one unit of the user's photo_import quota (a free
+// daily unit, or a purchased credit once those are used up), however many tiles and whichever way
+// it is read; it is taken just before the reading and given back to the same source if nothing
+// could be read. Everything that can be refused without the AI (bad image, no API key, feature
 // off, limit reached) happens before any AI cost.
 func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image []byte) (*domain.PhotoImportResult, error) {
 	if len(image) == 0 {
@@ -70,17 +77,25 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 		return nil, err
 	}
 	start := time.Now()
-	tiles, err := SplitPhoto(image)
-	if err != nil {
+	tiles, splitErr := SplitPhoto(image)
+	if splitErr != nil {
 		// A GIF, or something we cannot decode: the AI gets the file as it is.
-		slog.WarnContext(ctx, "photo import: not split", "user_id", userID, "err", err)
+		slog.WarnContext(ctx, "photo import: not split", "user_id", userID, "err", splitErr)
 		tiles = [][]byte{image}
 	} else {
 		mediaType = "image/jpeg"
 	}
 
-	read := s.readTiles(ctx, tiles, mediaType)
-	found, perTile, partial, err := mergeTiles(read)
+	var found []domain.PhotoWord
+	var perTile []int
+	partial := false
+	path := pathVision
+	if s.ocrEnabled(ctx, userID, splitErr == nil) {
+		found, path = s.readByOCR(ctx, userID, tiles)
+	}
+	if path == pathVision && ctx.Err() == nil {
+		found, perTile, partial, err = mergeTiles(s.readTiles(ctx, tiles, mediaType))
+	}
 	if ctx.Err() != nil { // the client went away: nobody gets the words, so nothing is charged
 		err = fmt.Errorf("%w: %v", domain.ErrUpstream, ctx.Err())
 	}
@@ -92,7 +107,7 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 		words, err = s.clean(ctx, userID, found)
 	}
 	// Counts only: never the image or the words.
-	slog.InfoContext(ctx, "photo-import", "user_id", userID, "tiles", len(tiles), "words_per_tile", perTile,
+	slog.InfoContext(ctx, "photo-import", "user_id", userID, "path", path, "tiles", len(tiles), "words_per_tile", perTile,
 		"merged", len(words), "partial", partial, "ok", err == nil, "took_ms", time.Since(start).Milliseconds())
 	if err != nil {
 		return nil, err

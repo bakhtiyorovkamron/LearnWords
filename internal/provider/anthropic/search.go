@@ -329,6 +329,14 @@ func (c *Client) completeWith(ctx context.Context, model, prompt, prefill string
 
 // completeMessages is completeWith for a prepared conversation (e.g. one with an image block).
 func (c *Client) completeMessages(ctx context.Context, model string, msgs []message, prefill string, maxTokens int, timeout time.Duration) (string, error) {
+	text, _, err := c.completeMessagesUsage(ctx, model, msgs, prefill, maxTokens, timeout)
+	return text, err
+}
+
+// completeMessagesUsage is completeMessages that also returns what the call cost in tokens. The
+// usage is whatever the API reported, so a cut-off answer comes back with its error and the tokens
+// it spent; it is zero when the API did not answer.
+func (c *Client) completeMessagesUsage(ctx context.Context, model string, msgs []message, prefill string, maxTokens int, timeout time.Duration) (string, domain.AIUsage, error) {
 	if !supportsPrefill(model) {
 		prefill = "" // newer models reject an assistant-prefilled turn; every parser finds the JSON object anyway
 	}
@@ -341,11 +349,11 @@ func (c *Client) completeMessages(ctx context.Context, model string, msgs []mess
 		Messages:  msgs,
 	})
 	if err != nil {
-		return "", err
+		return "", domain.AIUsage{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", domain.AIUsage{}, err
 	}
 	req.Header.Set("x-api-key", c.apiKey)
 	req.Header.Set("anthropic-version", apiVersion)
@@ -353,15 +361,16 @@ func (c *Client) completeMessages(ctx context.Context, model string, msgs []mess
 
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
-		return "", retryableError{fmt.Errorf("anthropic request: %w", err)}
+		return "", domain.AIUsage{}, retryableError{fmt.Errorf("anthropic request: %w", err)}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", retryableError{err}
+		return "", domain.AIUsage{}, retryableError{err}
 	}
 	var out response
 	_ = json.Unmarshal(raw, &out)
+	usage := out.usage()
 	if resp.StatusCode != http.StatusOK {
 		msg := resp.Status
 		if out.Error != nil {
@@ -369,9 +378,9 @@ func (c *Client) completeMessages(ctx context.Context, model string, msgs []mess
 		}
 		apiErr := fmt.Errorf("anthropic api: %s", msg)
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return "", retryableError{apiErr}
+			return "", usage, retryableError{apiErr}
 		}
-		return "", apiErr
+		return "", usage, apiErr
 	}
 	var text strings.Builder
 	text.WriteString(prefill) // "" when the model does not take a prefill
@@ -381,9 +390,9 @@ func (c *Client) completeMessages(ctx context.Context, model string, msgs []mess
 		}
 	}
 	if out.StopReason == "max_tokens" {
-		return "", retryableError{fmt.Errorf("answer was cut off at %d tokens", maxTokens)}
+		return "", usage, retryableError{fmt.Errorf("answer was cut off at %d tokens", maxTokens)}
 	}
-	return text.String(), nil
+	return text.String(), usage, nil
 }
 
 var articles = map[string]bool{"der": true, "die": true, "das": true, "le": true, "la": true}

@@ -14,6 +14,9 @@ const (
 	FeatureStoryAutotranslate = "story_autotranslate"
 	FeatureThemePicker        = "theme_picker"
 	FeatureFolderGames        = "folder_games"
+	// FeaturePhotoOCR: photos of German learners are read by OCR on our own server first, and the
+	// AI is called only for what OCR cannot do (in testing: off until the admin turns it on).
+	FeaturePhotoOCR = "photo_ocr"
 )
 
 // FeatureSpec describes a feature in the catalog. DefaultLimit nil = unlimited.
@@ -34,6 +37,7 @@ var FeatureCatalog = []FeatureSpec{
 	{Name: FeatureStoryAutotranslate},
 	{Name: FeatureThemePicker},
 	{Name: FeatureFolderGames},
+	{Name: FeaturePhotoOCR, DisabledByDefault: true},
 }
 
 // FeatureByName looks a feature up in the catalog.

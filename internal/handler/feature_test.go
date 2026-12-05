@@ -232,8 +232,11 @@ func TestMe_ContainsFeatures(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	f, _ := decode(t, w)["features"].(map[string]any)
-	if len(f) != 6 {
+	if len(f) != 7 {
 		t.Fatalf("features: %v", f)
+	}
+	if f["photo_ocr"].(map[string]any)["enabled"] != false {
+		t.Errorf("photo_ocr is off until the admin turns it on: %v", f["photo_ocr"])
 	}
 	if f["theme_picker"].(map[string]any)["enabled"] != true {
 		t.Errorf("theme_picker is on by default: %v", f["theme_picker"])
@@ -289,7 +292,7 @@ func TestAdminSetFeature(t *testing.T) {
 
 	w = httptest.NewRecorder()
 	e.r.ServeHTTP(w, httptest.NewRequest("GET", "/admin/users/"+e.user.String()+"/features", nil))
-	if fs, _ := decode(t, w)["features"].([]any); w.Code != 200 || len(fs) != 6 {
+	if fs, _ := decode(t, w)["features"].([]any); w.Code != 200 || len(fs) != 7 {
 		t.Errorf("list: %d %s", w.Code, w.Body)
 	}
 }

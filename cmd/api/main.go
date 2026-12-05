@@ -19,6 +19,7 @@ import (
 	"learnwords/internal/domain"
 	"learnwords/internal/handler"
 	"learnwords/internal/provider/anthropic"
+	"learnwords/internal/provider/ocr"
 	"learnwords/internal/provider/telegram"
 	"learnwords/internal/repository/postgres"
 	"learnwords/internal/service"
@@ -82,6 +83,7 @@ func run() error {
 	var wordChecker service.WordChecker
 	var wordLookup service.WordLookup
 	var photoReader service.PhotoReader
+	var photoText service.PhotoTextAI // the cheap text calls of the OCR-first photo reading
 
 	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
 		ai := anthropic.New(key, os.Getenv("ANTHROPIC_MODEL"))
@@ -92,6 +94,7 @@ func run() error {
 		wordChecker = ai
 		wordLookup = ai
 		photoReader = ai
+		photoText = ai
 	} else {
 		slog.Warn("ANTHROPIC_API_KEY is not set: example, story, word search and photo import are disabled")
 	}
@@ -179,6 +182,15 @@ func run() error {
 	reviewSvc := service.NewReviewService(reviewRepo)
 	wordCheckSvc := service.NewWordCheckService(wordChecker, postgres.NewWordCheckCacheRepository(pool), postgres.NewSearchCacheRepository(pool))
 	wordFixSvc := service.NewWordFixService(postgres.NewWordFixRepository(pool), wordCheckSvc)
+	// Photo import; with tesseract in the image, photo_ocr users get the OCR-first reading.
+	photoSvc := service.NewPhotoImportService(photoReader, cardRepo, featureSvc)
+	if tess := ocr.New(); photoText == nil {
+		// no API key: photo import is off anyway
+	} else if err := tess.Available(); err != nil {
+		slog.Warn("tesseract is not installed: photo_ocr is off, every photo is read by the AI", "err", err)
+	} else {
+		photoSvc = photoSvc.WithOCR(tess, photoText, postgres.NewWordTranslationRepository(pool), featureSvc)
+	}
 
 	// Daily story cron: STORY_CRON_HOUR (default 23) in STORY_CRON_TZ (default Europe/Berlin).
 	cronHour := 23
@@ -226,7 +238,7 @@ func run() error {
 		Games:       handler.NewGameHandler(service.NewGameService(postgres.NewGameRepository(pool)), featureSvc),
 		Feedback:    handler.NewFeedbackHandler(feedbackRepo),
 		Push:        handler.NewPushHandler(pushSvc),
-		Photo:       handler.NewPhotoHandler(service.NewPhotoImportService(photoReader, cardRepo, featureSvc)),
+		Photo:       handler.NewPhotoHandler(photoSvc),
 		Hero:        handler.NewHeroHandler(heroSvc),
 		Purchases:   handler.NewPurchaseHandler(purchaseSvc),
 		Support:     handler.NewSupportHandler(supportSvc),

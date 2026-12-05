@@ -82,9 +82,19 @@ type response struct {
 	} `json:"content"`
 	// "end_turn" normally; "max_tokens" means the answer was cut off (JSON incomplete).
 	StopReason string `json:"stop_reason"`
-	Error      *struct {
+	// Usage is what the call cost in tokens: the prompt (and a prefill) in, the answer out.
+	Usage struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
+	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// usage is the call's token usage as the domain counts it.
+func (r response) usage() domain.AIUsage {
+	return domain.AIUsage{InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens}
 }
 
 // Generate asks the model for an A1-A2 example sentence containing the word (a word or a short
