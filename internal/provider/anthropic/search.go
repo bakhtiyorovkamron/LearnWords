@@ -237,6 +237,9 @@ func (c *Client) resolveWord(ctx context.Context, targetCode, native, query stri
 		if err != nil {
 			lastErr = err
 			slog.WarnContext(ctx, "search-word resolve attempt failed", "attempt", i+1, "err", err)
+			if errors.Is(err, domain.ErrAIUnavailable) {
+				break // a reinforced prompt would be refused the same way
+			}
 			continue
 		}
 		if verr := validateResolution(info, targetCode, query); verr != nil {
@@ -261,6 +264,9 @@ func (c *Client) assembleCard(ctx context.Context, targetCode, native, query str
 		if err != nil {
 			lastErr = err
 			slog.WarnContext(ctx, "search-word card attempt failed", "attempt", i+1, "err", err)
+			if errors.Is(err, domain.ErrAIUnavailable) {
+				break // a reinforced prompt would be refused the same way
+			}
 			continue
 		}
 		if verr := validateCard(card, targetCode, query, resolved); verr != nil {
@@ -372,15 +378,7 @@ func (c *Client) completeMessagesUsage(ctx context.Context, model string, msgs [
 	_ = json.Unmarshal(raw, &out)
 	usage := out.usage()
 	if resp.StatusCode != http.StatusOK {
-		msg := resp.Status
-		if out.Error != nil {
-			msg = out.Error.Message
-		}
-		apiErr := fmt.Errorf("anthropic api: %s", msg)
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return "", usage, retryableError{apiErr}
-		}
-		return "", usage, apiErr
+		return "", usage, c.apiError(resp, out)
 	}
 	var text strings.Builder
 	text.WriteString(prefill) // "" when the model does not take a prefill

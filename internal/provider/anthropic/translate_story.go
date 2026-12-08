@@ -5,6 +5,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -139,6 +140,9 @@ func (c *Client) TranslateStory(ctx context.Context, learningLang, nativeLang, s
 		if err != nil {
 			lastErr = err
 			slog.WarnContext(ctx, "story translate attempt failed", "attempt", i+1, "err", err)
+			if errors.Is(err, domain.ErrAIUnavailable) {
+				break // another prompt would get the same answer
+			}
 			continue
 		}
 		res, perr := parseStoryTranslation(text)

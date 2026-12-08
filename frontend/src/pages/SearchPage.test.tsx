@@ -72,3 +72,14 @@ describe('SearchPage: the word limit without Telegram', () => {
     expect(screen.queryByText(/Could not add/)).toBeNull()
   })
 })
+
+describe('SearchPage: the AI unavailable', () => {
+  it('503 ai_unavailable says to try again later, not "not configured"', async () => {
+    vi.mocked(searchApi.search).mockRejectedValue(Object.assign(new Error('503'), {
+      isAxiosError: true,
+      response: { status: 503, data: { error: 'the AI service is temporarily unavailable', code: 'ai_unavailable' } },
+    }))
+    await search()
+    expect(await screen.findByText('The AI service is temporarily unavailable — try again in a few minutes. Nothing was charged.')).toBeTruthy()
+  })
+})

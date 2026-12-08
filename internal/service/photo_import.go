@@ -61,7 +61,9 @@ var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/w
 // it is read; it is taken just before the reading and given back to the same source if nothing
 // could be read. A free photo goes to the vision only within the day's free vision reads
 // (allowVision). Everything that can be refused without the AI (bad image, no API key, feature
-// off, limit reached) happens before any AI cost.
+// off, limit reached) happens before any AI cost. The AI refusing as unavailable (out of credit,
+// a bad key, overloaded) is domain.ErrAIUnavailable, the photo given back: the OCR path's text call
+// refused does not go on to the vision, which is the same AI.
 func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image []byte) (*domain.PhotoImportResult, error) {
 	if len(image) == 0 {
 		return nil, fmt.Errorf("%w: image is empty", domain.ErrValidation)
@@ -97,9 +99,9 @@ func (s *PhotoImportService) Import(ctx context.Context, userID uuid.UUID, image
 	path := pathVision
 	var vision visionPass
 	if s.ocrEnabled(ctx, userID, splitErr == nil) {
-		found, path = s.readByOCR(ctx, userID, tiles)
+		found, path, err = s.readByOCR(ctx, userID, tiles)
 	}
-	if path == pathVision && ctx.Err() == nil {
+	if err == nil && path == pathVision && ctx.Err() == nil {
 		if spent, vision, err = s.allowVision(ctx, userID, spent); err == nil {
 			found, perTile, partial, err = mergeTiles(s.readTiles(ctx, tiles, mediaType))
 		}
@@ -151,7 +153,8 @@ func (s *PhotoImportService) readTiles(ctx context.Context, tiles [][]byte, medi
 
 // mergeTiles joins the words of the tiles that could be read, in reading order. partial: some of
 // the photo was lost (a failed call or an unreadable tile; a tile with no study material is not a
-// loss). When no tile could be read it returns why: a failed call before the AI's own verdicts.
+// loss). When no tile could be read it returns why: a failed call before the AI's own verdicts,
+// the AI being unavailable (domain.ErrAIUnavailable) before any other failure.
 func mergeTiles(read []tileReading) (words []domain.PhotoWord, perTile []int, partial bool, err error) {
 	var failed error
 	ok, unreadable := 0, 0
@@ -159,7 +162,8 @@ func mergeTiles(read []tileReading) (words []domain.PhotoWord, perTile []int, pa
 		n := 0
 		switch {
 		case r.err != nil:
-			if failed == nil || errors.Is(r.err, domain.ErrPhotoTooSlow) {
+			if failed == nil || errors.Is(r.err, domain.ErrAIUnavailable) ||
+				(errors.Is(r.err, domain.ErrPhotoTooSlow) && !errors.Is(failed, domain.ErrAIUnavailable)) {
 				failed = r.err
 			}
 			partial = true
@@ -177,6 +181,8 @@ func mergeTiles(read []tileReading) (words []domain.PhotoWord, perTile []int, pa
 	switch {
 	case ok > 0:
 		return words, perTile, partial, nil
+	case errors.Is(failed, domain.ErrAIUnavailable):
+		return nil, perTile, false, failed // the client is told to try again later, nothing charged
 	case errors.Is(failed, domain.ErrPhotoTooSlow):
 		return nil, perTile, false, failed // already an upstream error, with its own message for the client
 	case failed != nil:

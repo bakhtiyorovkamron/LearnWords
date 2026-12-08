@@ -121,6 +121,15 @@ export function isTelegramRequired(err: unknown): boolean {
   return apiErrorInfo(err).code === 'telegram_required'
 }
 
+/**
+ * True when the AI service refused for everyone (503 ai_unavailable: out of credit, overloaded).
+ * Nothing was charged; the user should try again in a few minutes. Check it before a plain 503,
+ * which means the feature is not configured.
+ */
+export function isAIUnavailable(err: unknown): boolean {
+  return apiErrorInfo(err).code === 'ai_unavailable'
+}
+
 /** True for the two per-user feature errors (403 feature_disabled, 429 daily_limit). */
 export function isFeatureError(err: unknown): boolean {
   const code = apiErrorInfo(err).code
@@ -130,6 +139,7 @@ export function isFeatureError(err: unknown): boolean {
 export function errorMessage(err: unknown): string {
   const code = apiErrorInfo(err).code
   if (code === 'feature_disabled') return i18n.t('errors.featureDisabled')
+  if (code === 'ai_unavailable') return i18n.t('errors.aiUnavailable')
   if (code === 'telegram_required') return i18n.t('words.limitReached', { limit: apiErrorInfo(err).limit ?? '' })
   if (code === 'daily_limit') {
     const limit = (axios.isAxiosError(err) ? (err.response?.data as ApiErrorBody | undefined)?.limit : undefined) ?? ''

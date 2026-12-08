@@ -176,16 +176,8 @@ func (c *Client) storyOnce(ctx context.Context, prompt string, maxTokens int) (d
 	var out response
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK {
-		msg := resp.Status
-		if out.Error != nil {
-			msg = out.Error.Message
-		}
-		apiErr := fmt.Errorf("anthropic api: %s", msg)
-		// 429 rate limit, 5xx and 529 "overloaded" are transient; other 4xx (bad key etc.) are not.
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return domain.GeneratedStory{}, false, retryableError{apiErr}
-		}
-		return domain.GeneratedStory{}, false, apiErr
+		// 429 rate limit, 5xx and 529 "overloaded" are retried; other 4xx (out of credit, bad key) are not.
+		return domain.GeneratedStory{}, false, c.apiError(resp, out)
 	}
 	var text strings.Builder
 	for _, part := range out.Content {

@@ -84,9 +84,11 @@ func run() error {
 	var wordLookup service.WordLookup
 	var photoReader service.PhotoReader
 	var photoText service.PhotoTextAI // the cheap text calls of the OCR-first photo reading
+	var aiClient *anthropic.Client    // nil = no key; its admin alert is set up below, before any call
 
 	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
 		ai := anthropic.New(key, os.Getenv("ANTHROPIC_MODEL"))
+		aiClient = ai
 		providers.Examples = ai
 		storyGen = ai
 		storyTranslator = ai
@@ -169,8 +171,14 @@ func run() error {
 	}
 	rulesSvc := service.NewTelegramRulesService(postgres.NewTelegramRulesRepository(pool), bot, telegramSvc.Enabled(), appLoc, broadcastSvc.Wake)
 	rulesSvc.Start(ctx)
+	purchaseRepo := postgres.NewPurchaseRepository(pool)
+	// The AI out of credit or with a bad key: the admins hear of it in Telegram, at most once an hour.
+	aiAlerts := service.NewAIAlertService(postgres.NewAIAlertRepository(pool), purchaseRepo, telegramSvc)
+	if aiClient != nil {
+		aiClient.OnUnavailable(aiAlerts.Report)
+	}
 	// After the Telegram service: an admin's chat message reaches the buyer in Telegram when linked.
-	purchaseSvc := service.NewPurchaseService(postgres.NewPurchaseRepository(pool), featureRepo, pushSvc, telegramSvc, domain.PaymentInfo{
+	purchaseSvc := service.NewPurchaseService(purchaseRepo, featureRepo, pushSvc, telegramSvc, domain.PaymentInfo{
 		CardNumber: cfg.PaymentCardNumber, CardHolder: cfg.PaymentCardHolder, Telegram: cfg.PaymentTelegram,
 	}).WithEvents(rulesSvc)
 	if !purchaseSvc.Available() {
@@ -207,6 +215,10 @@ func run() error {
 		loc = time.UTC
 	}
 	go storySvc.RunScheduler(ctx, cronHour, loc)
+	// Every 15 minutes: the examples the AI could not write when the cards were saved.
+	if providers.Examples != nil {
+		go service.NewExampleBackfill(cardRepo, providers.Examples).Run(ctx)
+	}
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -287,5 +299,6 @@ func run() error {
 	rulesSvc.Wait()     // the scheduler (stopped with ctx)
 	broadcastSvc.Wait() // the broadcast worker (stopped with ctx; an unfinished broadcast stays interrupted)
 	supportSvc.Wait()   // support notifications still on their way
+	aiAlerts.Wait()     // an admin alert still on its way
 	return err
 }

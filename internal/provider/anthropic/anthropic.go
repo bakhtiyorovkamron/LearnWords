@@ -27,6 +27,8 @@ type Client struct {
 	apiKey string
 	model  string
 	http   *http.Client
+	// onUnavailable is told about every answer that makes the AI unavailable (OnUnavailable).
+	onUnavailable func(*domain.AIUnavailableError)
 }
 
 // New returns a client; the API key comes from the environment (never hardcoded).
@@ -35,6 +37,55 @@ func New(apiKey, model string) *Client {
 		model = DefaultModel
 	}
 	return &Client{apiKey: apiKey, model: model, http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// OnUnavailable has f told, in the call's own goroutine (so it must not block), about every answer
+// that makes the AI unavailable (domain.ErrAIUnavailable): the admin alert. Set it before the
+// client is used.
+func (c *Client) OnUnavailable(f func(*domain.AIUnavailableError)) *Client {
+	c.onUnavailable = f
+	return c
+}
+
+// apiError is the error of a call the API answered with a status other than 200, with the API's own
+// message (the status line when it sent none). The AI being unusable for everyone (unavailable) is a
+// *domain.AIUnavailableError, so errors.Is(err, domain.ErrAIUnavailable), and onUnavailable hears
+// of it; anything else is a plain error. 429 and 5xx are worth another try: retryableError.
+func (c *Client) apiError(resp *http.Response, out response) error {
+	msg, typ := resp.Status, ""
+	if out.Error != nil {
+		msg, typ = out.Error.Message, out.Error.Type
+	}
+	var err error
+	if unavailable(resp.StatusCode, typ, msg) {
+		e := &domain.AIUnavailableError{Status: resp.StatusCode, Message: msg}
+		if c.onUnavailable != nil {
+			c.onUnavailable(e)
+		}
+		err = e
+	} else {
+		err = fmt.Errorf("anthropic api: %s", msg)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 { // 529 "overloaded" too
+		return retryableError{err}
+	}
+	return err
+}
+
+// statusOverloaded is the API's own status for "overloaded".
+const statusOverloaded = 529
+
+// unavailable says whether an answer means the AI cannot be used by anyone right now: out of credit
+// (400 invalid_request_error about the credit balance), a wrong or forbidden key (401, 403),
+// rate-limited (429), overloaded (529) or down (503). Any other 400 is a bad request of ours.
+func unavailable(status int, errType, msg string) bool {
+	switch status {
+	case http.StatusBadRequest:
+		return errType == "invalid_request_error" && strings.Contains(strings.ToLower(msg), "credit balance")
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		return true
+	}
+	return false
 }
 
 const promptTemplate = `Write one simple sentence in {{lang}} (level A1-A2) that uses the word or phrase "{{word}}" (meaning: "{{translation}}").
@@ -88,6 +139,7 @@ type response struct {
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage"`
 	Error *struct {
+		Type    string `json:"type"` // "invalid_request_error", "authentication_error", "overloaded_error", ...
 		Message string `json:"message"`
 	} `json:"error"`
 }
@@ -129,11 +181,7 @@ func (c *Client) Generate(ctx context.Context, word, translation string) (domain
 	var out response
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK {
-		msg := resp.Status
-		if out.Error != nil {
-			msg = out.Error.Message
-		}
-		return domain.Example{}, fmt.Errorf("anthropic api: %s", msg)
+		return domain.Example{}, c.apiError(resp, out)
 	}
 	var text strings.Builder
 	for _, part := range out.Content {

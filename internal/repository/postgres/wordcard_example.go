@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -56,4 +57,20 @@ func replaceTranslationCache(ctx context.Context, tx pgx.Tx, wordID uuid.UUID, l
 		SET translation = EXCLUDED.translation, example_translation = EXCLUDED.example_translation`,
 		wordID, lang, translation, exampleTranslation)
 	return err
+}
+
+// CardsWithoutExample returns the cards created in [from, to) that still have no example sentence,
+// the newest first, at most limit, leaving out the cards in skip (the example backfill).
+func (r *WordCardRepository) CardsWithoutExample(ctx context.Context, from, to time.Time, skip []uuid.UUID, limit int) ([]domain.WordCard, error) {
+	if skip == nil {
+		skip = []uuid.UUID{} // NOT (id = ANY(NULL)) would leave out every card
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT `+cardCols+` FROM word_cards
+		WHERE example_sentence = '' AND created_at >= $1 AND created_at < $2 AND NOT (id = ANY($3::uuid[]))
+		ORDER BY created_at DESC LIMIT $4`, from, to, skip, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectCards(rows)
 }

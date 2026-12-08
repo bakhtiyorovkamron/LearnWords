@@ -82,7 +82,7 @@ func (s *SearchService) Search(ctx context.Context, userID uuid.UUID, query stri
 		}
 		var err error
 		if info, err = s.ai.LookupWord(ctx, query); err != nil {
-			return nil, fmt.Errorf("%w: %v", domain.ErrUpstream, err)
+			return nil, fmt.Errorf("%w: %w", domain.ErrUpstream, err) // ErrAIUnavailable stays visible
 		}
 		if s.cache != nil {
 			if err := s.cache.Put(context.WithoutCancel(ctx), key, info); err != nil {

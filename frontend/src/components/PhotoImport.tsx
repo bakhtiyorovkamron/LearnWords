@@ -4,7 +4,7 @@ import { Camera, Check, CircleAlert, Clock, Folder as FolderIcon, Loader2, Shopp
 import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { foldersApi, photoApi, searchApi, type Me, type Pack, type PhotoImportResult, type PhotoWord, type PurchaseOverview, type PurchaseRequest } from '../api/endpoints'
-import { apiErrorInfo, errorMessage, isFeatureError, isTelegramRequired } from '../api/client'
+import { apiErrorInfo, errorMessage, isAIUnavailable, isFeatureError, isTelegramRequired } from '../api/client'
 import { ARTICLE_COLOR, splitArticle } from '../lib/article'
 import { useLearningLang } from '../lib/learningLang'
 import { useFeatures } from '../lib/features'
@@ -287,6 +287,7 @@ export function PhotoImport({ disabled = false }: { disabled?: boolean } = {}) {
     const status = apiErrorInfo(err).status
     shown = rejection ? t(rejection)
       : isFeatureError(err) ? errorMessage(err)
+      : isAIUnavailable(err) ? t('errors.aiUnavailable') // it says itself that nothing was charged
       : status === 503 ? t('photo.notConfigured')
       : status === 413 ? t('photo.tooLarge')
       : t('photo.failed', { error: errorMessage(err) })

@@ -49,11 +49,7 @@ func (c *Client) GapForm(ctx context.Context, sentenceWithGap, word string) (str
 	var out response
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK {
-		msg := resp.Status
-		if out.Error != nil {
-			msg = out.Error.Message
-		}
-		return "", fmt.Errorf("anthropic api: %s", msg)
+		return "", c.apiError(resp, out)
 	}
 	var text strings.Builder
 	for _, part := range out.Content {

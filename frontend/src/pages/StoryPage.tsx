@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Dices, Pencil, PencilLine, Plus, RotateCcw, Trash, WandSparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { storiesApi, type DailyStory, type StoryWord } from '../api/endpoints'
-import { errorMessage, isFeatureError, isRateLimited, rateLimitMessage } from '../api/client'
+import { errorMessage, isAIUnavailable, isFeatureError, isRateLimited, rateLimitMessage } from '../api/client'
 import { dateLocale } from '../i18n'
 import { useLearningLang } from '../lib/learningLang'
 import { useFeatures } from '../lib/features'
@@ -151,6 +151,7 @@ export function StoryPage() {
   // Server error texts aren't localized — map known statuses to UI strings.
   function genError(err: unknown) {
     const status = (err as { response?: { status?: number } }).response?.status
+    if (isAIUnavailable(err)) return t('errors.aiUnavailable')
     if (status === 503) return t('story.notConfigured')
     if (status === 422) return t('story.noWordsError')
     if (isFeatureError(err)) return errorMessage(err)

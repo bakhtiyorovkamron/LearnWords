@@ -340,6 +340,17 @@ describe('PhotoImport: rejected photos', () => {
     await waitFor(() => expect(meApi.get).toHaveBeenCalled()) // /me re-read: the shown quota stays right
   })
 
+  it('the AI unavailable (out of credit): its own message, which says nothing was charged', async () => {
+    vi.mocked(photoApi.import).mockRejectedValue(fail(503, { error: 'the AI service is temporarily unavailable', code: 'ai_unavailable' }))
+    renderIt()
+    await quota('Left today: 10 of 10')
+    await pick(png())
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The AI service is temporarily unavailable — try again in a few minutes. Nothing was charged.')
+    expect(alert.textContent).not.toContain('not configured')
+    expect(alert.textContent).not.toContain(NOT_CHARGED) // said once, in its own words
+  })
+
   it('a device-side rejection does not re-read /me (nothing was used)', async () => {
     vi.mocked(photoLib.preparePhoto).mockRejectedValueOnce(new photoLib.PhotoQualityError('blurry'))
     renderIt()

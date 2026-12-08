@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2, PencilLine } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { storiesApi, type DailyStory, type OwnStoryInput } from '../api/endpoints'
-import { apiErrorInfo, errorMessage, isFeatureError, isRateLimited, rateLimitMessage } from '../api/client'
+import { apiErrorInfo, errorMessage, isAIUnavailable, isFeatureError, isRateLimited, rateLimitMessage } from '../api/client'
 import { useFeatures } from '../lib/features'
 import { useLearningLang } from '../lib/learningLang'
 import { toast } from './Toaster'
@@ -100,6 +100,7 @@ export function StoryFormModal({ story, initialMode, onClose, onSaved }: {
   if (save.error) {
     serverError = isFeatureError(save.error) ? errorMessage(save.error)
       : isRateLimited(save.error) ? rateLimitMessage(save.error)
+      : isAIUnavailable(save.error) ? t('errors.aiUnavailable')
       : apiErrorInfo(save.error).status === 503 ? t('story.own.autoUnavailable')
       : t('story.own.saveFailed', { error: errorMessage(save.error) })
   }

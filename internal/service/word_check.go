@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -130,7 +131,7 @@ func (s *WordCheckService) askAI(ctx context.Context, key, nativeLang, ask, inpu
 		}
 		lastErr = err
 		slog.WarnContext(ctx, "word check attempt failed", "key", key, "ask", ask, "try", try, "err", err)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, domain.ErrAIUnavailable) {
 			break
 		}
 	}

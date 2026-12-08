@@ -1,7 +1,7 @@
 import { AxiosError, type AxiosResponse } from 'axios'
 import { beforeEach, describe, expect, it } from 'vitest'
 import i18n from '../i18n'
-import { errorMessage, isRateLimited } from './client'
+import { errorMessage, isAIUnavailable, isRateLimited } from './client'
 
 const fail = (status: number, data: unknown) =>
   new AxiosError('x', String(status), undefined, undefined, { status, data, headers: {}, statusText: '', config: {} as never } as AxiosResponse)
@@ -22,5 +22,23 @@ describe('feature errors', () => {
 
   it('feature_disabled gets its own text', () => {
     expect(errorMessage(fail(403, { error: 'x', code: 'feature_disabled' }))).toBe('This feature is turned off for your account.')
+  })
+})
+
+describe('ai_unavailable (the AI out of credit or overloaded)', () => {
+  const err = fail(503, { error: 'the AI service is temporarily unavailable', code: 'ai_unavailable' })
+
+  it.each([
+    ['ru', 'Сервис ИИ временно недоступен — попробуйте через несколько минут. Лимит не списан.'],
+    ['en', 'The AI service is temporarily unavailable — try again in a few minutes. Nothing was charged.'],
+    ['uz', 'Sun’iy intellekt xizmati vaqtincha ishlamayapti — bir necha daqiqadan keyin urinib ko‘ring. Limit yechilmadi.'],
+  ])('%s: its own text, not the server text', async (lang, text) => {
+    await i18n.changeLanguage(lang)
+    expect(errorMessage(err)).toBe(text)
+  })
+
+  it('only that code: a plain 503 is "not configured", not the AI being down', () => {
+    expect(isAIUnavailable(err)).toBe(true)
+    expect(isAIUnavailable(fail(503, { error: 'example generation is not configured' }))).toBe(false)
   })
 })

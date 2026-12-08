@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, WandSparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { contextsApi, wordsApi, type WordCheck, type WordGrammar } from '../api/endpoints'
-import { apiErrorInfo, errorMessage, isRateLimited, isTelegramRequired, rateLimitMessage } from '../api/client'
+import { apiErrorInfo, errorMessage, isAIUnavailable, isRateLimited, isTelegramRequired, rateLimitMessage } from '../api/client'
 import { FolderSelect } from '../components/Folders'
 import { WordCheckHint } from '../components/WordCheckHint'
 import { collapseSpaces, grammarOf, suggestionOf, useWordCheck } from '../lib/wordCheck'
@@ -216,6 +216,8 @@ export function NewContextPage() {
               <p className="text-sm text-danger">
                 {isRateLimited(generate.error)
                   ? rateLimitMessage(generate.error)
+                  : isAIUnavailable(generate.error)
+                  ? t('errors.aiUnavailable')
                   : (generate.error as { response?: { status?: number } }).response?.status === 503
                     ? t('newContext.generateNotConfigured')
                     : t('newContext.generateFailed')}

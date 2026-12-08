@@ -91,7 +91,6 @@ func (s *ContextService) Create(ctx context.Context, userID uuid.UUID, in Create
 	// "der Samstag / der Sonnabend": one word with equivalent spellings → one card that keeps both;
 	// "der/die Bekannte" is one noun of two genders.
 	word := CardWord(text)
-	variants := SplitVariants(text)
 
 	card := domain.WordCard{
 		ID: uuid.New(), ContextID: c.ID, UserID: userID,
@@ -119,13 +118,10 @@ func (s *ContextService) Create(ctx context.Context, userID uuid.UUID, in Create
 		}
 		return nil, s.fail(span, "save context", err)
 	}
-	// No example entered manually: generate one in the background after saving.
+	// No example entered manually: generate one in the background after saving (for the first
+	// spelling variant only).
 	if card.ExampleSentence == "" {
-		forExample := card
-		if variants != nil {
-			forExample.Word = variants[0] // generate only for the first variant
-		}
-		s.generateExampleAsync(userID, forExample)
+		s.generateExampleAsync(card)
 	}
 	return &domain.ContextWithCards{Context: c, Cards: []domain.WordCard{card}}, nil
 }

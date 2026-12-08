@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Folder as FolderIcon, Plus, Search, Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { searchApi, type WordInfo } from '../api/endpoints'
-import { apiErrorInfo, errorMessage, isFeatureError, isRateLimited, isTelegramRequired, rateLimitMessage } from '../api/client'
+import { apiErrorInfo, errorMessage, isAIUnavailable, isFeatureError, isRateLimited, isTelegramRequired, rateLimitMessage } from '../api/client'
 import { FolderSelect } from '../components/Folders'
 import { TelegramRequiredPrompt } from '../components/WordLimitNotice'
 import { toast } from '../components/Toaster'
@@ -74,7 +74,9 @@ export function SearchPage() {
 
       {err && (
         <p className="rounded-xl border border-danger bg-surface-2 px-4 py-3 text-sm text-danger">
-          {status(err) === 503
+          {isAIUnavailable(err)
+            ? t('errors.aiUnavailable')
+            : status(err) === 503
             ? t('search.notConfigured')
             : isFeatureError(err)
               ? errorMessage(err)

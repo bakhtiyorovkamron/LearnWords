@@ -82,9 +82,11 @@ func (s *PhotoImportService) ocrEnabled(ctx context.Context, userID uuid.UUID, s
 // word list is parsed here and translated from the shared cache, the entries the cache does not
 // have by the text model; running text goes to the text model in one call. It returns pathVision
 // when the AI's vision must read the photo after all: OCR failed, the lines are neither a list nor
-// running text (handwriting, an infographic, low confidence), a text call failed or no word came
-// back. Counts only are logged: never the image, the text or the words.
-func (s *PhotoImportService) readByOCR(ctx context.Context, userID uuid.UUID, tiles [][]byte) (words []domain.PhotoWord, path photoPath) {
+// running text (handwriting, an infographic, low confidence), a text call failed (a bad answer) or
+// no word came back. A text call the AI refused as unavailable (domain.ErrAIUnavailable: out of
+// credit, a bad key, overloaded) is err instead: the vision would be refused the same way, so the
+// photo is not sent there. Counts only are logged: never the image, the text or the words.
+func (s *PhotoImportService) readByOCR(ctx context.Context, userID uuid.UUID, tiles [][]byte) (words []domain.PhotoWord, path photoPath, err error) {
 	start := time.Now()
 	var st ocrStats
 	var hits, misses int
@@ -101,7 +103,7 @@ func (s *PhotoImportService) readByOCR(ctx context.Context, userID uuid.UUID, ti
 	if err != nil {
 		slog.WarnContext(ctx, "photo import: ocr failed", "user_id", userID, "err", err)
 		fallback = "ocr_failed"
-		return nil, pathVision
+		return nil, pathVision, nil
 	}
 	st = statsOf(lines)
 	switch path = decidePhotoPath(lines); path {
@@ -111,18 +113,22 @@ func (s *PhotoImportService) readByOCR(ctx context.Context, userID uuid.UUID, ti
 		words, usage, err = s.text.PickPhotoTextWords(ctx, ocrText(lines, maxOCRTextChars))
 	default:
 		fallback = "not_list_or_text"
-		return nil, pathVision
+		return nil, pathVision, nil
 	}
 	switch {
+	case errors.Is(err, domain.ErrAIUnavailable):
+		slog.WarnContext(ctx, "photo import: ai unavailable", "user_id", userID, "path", path, "err", err)
+		fallback = "ai_unavailable" // not to the vision: it is the same AI
+		return nil, path, err
 	case err != nil:
 		slog.WarnContext(ctx, "photo import: ocr text call failed", "user_id", userID, "path", path, "err", err)
 		fallback = "text_call_failed"
-		return nil, pathVision
+		return nil, pathVision, nil
 	case len(words) == 0:
 		fallback = "no_words"
-		return nil, pathVision
+		return nil, pathVision, nil
 	}
-	return words, path
+	return words, path, nil
 }
 
 // ocrTiles reads the lines of every tile at once (tesseract itself runs one per CPU) and returns

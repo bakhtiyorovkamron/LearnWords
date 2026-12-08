@@ -4,7 +4,7 @@ import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-
 import { Pencil } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { wordsApi, type WordUpdate } from '../api/endpoints'
-import { isRateLimited, rateLimitMessage } from '../api/client'
+import { isAIUnavailable, isRateLimited, rateLimitMessage } from '../api/client'
 import type { CollectionCard, WordCard } from '../api/types'
 import { toast } from './Toaster'
 import { gapForm } from '../lib/gap'
@@ -202,6 +202,8 @@ export function EditWordModal({ card, onClose }: { card: WordCard; onClose: () =
             <p className="mt-1 text-xs text-danger">
               {isRateLimited(generate.error)
                 ? rateLimitMessage(generate.error)
+                : isAIUnavailable(generate.error)
+                ? t('errors.aiUnavailable')
                 : (generate.error as { response?: { status?: number } }).response?.status === 503
                   ? t('newContext.generateNotConfigured')
                   : t('newContext.generateFailed')}

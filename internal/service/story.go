@@ -122,7 +122,7 @@ func (s *StoryService) generateFor(ctx context.Context, userID uuid.UUID, day, g
 	}
 	g, err := s.gen.GenerateStory(ctx, words, genre)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", domain.ErrUpstream, err) // ErrAIUnavailable stays visible
 	}
 	// Proofread BEFORE saving: what is stored (and later translated) is the corrected text.
 	st := domain.DailyStory{UserID: userID, Date: day, Genre: genre, Title: g.Title, StoryDE: g.StoryDE, WordsUsed: words, TranslationLang: translationLang}
@@ -165,7 +165,7 @@ func (s *StoryService) proofread(ctx context.Context, st *domain.DailyStory) []d
 		}
 		lastErr = err
 		slog.WarnContext(ctx, "story proofread attempt failed", "try", try, "err", err)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, domain.ErrAIUnavailable) {
 			break
 		}
 	}
